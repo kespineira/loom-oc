@@ -221,11 +221,11 @@ pub fn write(
         fs::create_dir_all(parent).map_err(map_io(parent.to_path_buf()))?;
     }
 
-    let serialized =
+    let mut serialized =
         serde_json::to_string_pretty(value).map_err(|source| ConfigError::Json {
-        path: path.clone(),
-        source,
-    })?;
+            path: path.clone(),
+            source,
+        })?;
     serialized.push('\n');
 
     let backup_path = if path.exists() {
@@ -381,7 +381,8 @@ mod tests {
 
         let backup = result.backup_path.unwrap();
         assert!(backup.exists());
-        let backup_value: Value = serde_json::from_str(&fs::read_to_string(backup).unwrap()).unwrap();
+        let backup_value: Value =
+            serde_json::from_str(&fs::read_to_string(backup).unwrap()).unwrap();
         assert_eq!(backup_value, json!({ "v": 1 }));
         assert_eq!(read(path).unwrap().value.unwrap(), json!({ "v": 2 }));
     }
