@@ -43,5 +43,8 @@ export function diffJson(before: unknown, after: unknown): DiffLine[] {
 
 function stringify(v: unknown): string {
   if (v === undefined || v === null) return "";
+  // Strings are taken as-is so the diff viewer can be reused for raw text
+  // (e.g. agent Markdown files) without double-encoding through JSON.
+  if (typeof v === "string") return v;
   return JSON.stringify(v, null, 2);
 }

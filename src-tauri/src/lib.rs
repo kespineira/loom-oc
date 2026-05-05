@@ -1,10 +1,12 @@
 mod config;
+mod definitions;
 mod paths;
 mod projects;
 
 use std::path::PathBuf;
 
 use crate::config::{ConfigError, ReadResult, WriteResult};
+use crate::definitions::{AgentFile, DefinitionsError, WriteAgentResult};
 use crate::paths::{ConfigPaths, ConfigTarget};
 use crate::projects::{ManagedProject, ProjectsError};
 
@@ -51,6 +53,40 @@ fn write_config(
 }
 
 #[tauri::command]
+fn list_agent_files(
+    app: AppHandle,
+    target: ConfigTarget,
+    cwd: Option<PathBuf>,
+) -> Result<Vec<AgentFile>, DefinitionsError> {
+    let project_roots = projects::allowed_roots(&app);
+    definitions::list_agent_files(target, cwd.as_ref(), &project_roots)
+}
+
+#[tauri::command]
+fn read_agent_file(app: AppHandle, path: PathBuf) -> Result<AgentFile, DefinitionsError> {
+    let project_roots = projects::allowed_roots(&app);
+    definitions::read_agent_file(path, &project_roots)
+}
+
+#[tauri::command]
+fn write_agent_file(
+    app: AppHandle,
+    path: PathBuf,
+    frontmatter: Value,
+    body: String,
+    expected_revision: Option<String>,
+) -> Result<WriteAgentResult, DefinitionsError> {
+    let project_roots = projects::allowed_roots(&app);
+    definitions::write_agent_file(path, &frontmatter, &body, expected_revision, &project_roots)
+}
+
+#[tauri::command]
+fn delete_agent_file(app: AppHandle, path: PathBuf) -> Result<(), DefinitionsError> {
+    let project_roots = projects::allowed_roots(&app);
+    definitions::delete_agent_file(path, &project_roots)
+}
+
+#[tauri::command]
 fn list_projects(app: AppHandle) -> Result<Vec<ManagedProject>, ProjectsError> {
     projects::load(&app)
 }
@@ -84,6 +120,10 @@ pub fn run() {
             config_paths,
             read_config,
             write_config,
+            list_agent_files,
+            read_agent_file,
+            write_agent_file,
+            delete_agent_file,
             list_projects,
             add_project,
             remove_project,

@@ -34,6 +34,21 @@ export type WriteResult = {
   backup_path: string | null;
 };
 
+export type AgentFile = {
+  path: string;
+  name: string;
+  /** Frontmatter encoded as JSON-equivalent values; round-trips through
+   *  serde_yml on the backend so unknown keys are preserved. Always an
+   *  object on read. */
+  frontmatter: Record<string, unknown>;
+  /** Markdown body that follows the frontmatter delimiter. */
+  body: string;
+  /** Original file contents, used for diff display. */
+  raw: string;
+  revision: string | null;
+  mtime_ms: number | null;
+};
+
 export function configPaths(cwd?: string): Promise<ConfigPaths> {
   return invoke<ConfigPaths>("config_paths", { cwd: cwd ?? null });
 }
@@ -80,4 +95,30 @@ export async function pickProjectDir(): Promise<string | null> {
   const result = await openDialog({ directory: true, multiple: false });
   if (typeof result === "string") return result;
   return null;
+}
+
+export function listAgentFiles(target: ConfigTarget, cwd?: string): Promise<AgentFile[]> {
+  return invoke<AgentFile[]>("list_agent_files", { target, cwd: cwd ?? null });
+}
+
+export function readAgentFile(path: string): Promise<AgentFile> {
+  return invoke<AgentFile>("read_agent_file", { path });
+}
+
+export function writeAgentFile(
+  path: string,
+  frontmatter: Record<string, unknown>,
+  body: string,
+  expectedRevision: string | null,
+): Promise<WriteResult> {
+  return invoke<WriteResult>("write_agent_file", {
+    path,
+    frontmatter,
+    body,
+    expectedRevision,
+  });
+}
+
+export function deleteAgentFile(path: string): Promise<void> {
+  return invoke<void>("delete_agent_file", { path });
 }

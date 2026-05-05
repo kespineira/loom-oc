@@ -115,7 +115,7 @@ fn not_allowed(path: &Path, reason: &'static str) -> ConfigError {
 /// Canonicalize a path that may not exist yet by walking up to the first
 /// existing ancestor, canonicalizing it, then re-attaching the missing tail.
 /// Falls back to the lexical path if no ancestor exists.
-fn canonicalize_with_missing_tail(path: &Path) -> PathBuf {
+pub fn canonicalize_with_missing_tail(path: &Path) -> PathBuf {
     if let Ok(canonical) = fs::canonicalize(path) {
         return canonical;
     }
@@ -133,6 +133,50 @@ fn canonicalize_with_missing_tail(path: &Path) -> PathBuf {
         Ok(tail) => canonical_existing.join(tail),
         Err(_) => path.to_path_buf(),
     }
+}
+
+/// Walk every directory between `inside` and `root` (exclusive of `root`,
+/// inclusive of `inside`) and reject if any of them is a symlink. Used to
+/// avoid sneaking in symlinked subtrees under an allowed root.
+///
+/// We compare the *canonical* form of each ancestor against `root` (which is
+/// expected to already be canonical) so that platforms whose tempdir lives
+/// behind a system-level symlink (`/var` -> `/private/var` on macOS) don't
+/// trip the walk on benign infrastructure.
+pub fn reject_symlinks_up_to_root(inside: &Path, root: &Path) -> Result<(), &'static str> {
+    let mut cursor = inside.to_path_buf();
+    loop {
+        let canonical = canonicalize_with_missing_tail(&cursor);
+        if canonical == *root || !canonical.starts_with(root) {
+            break;
+        }
+        if let Ok(meta) = fs::symlink_metadata(&cursor) {
+            if meta.file_type().is_symlink() {
+                return Err("path traverses a symlinked directory");
+            }
+        }
+        if !cursor.pop() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Return the list of allowed roots (XDG global `opencode/` plus all managed
+/// project directories) in canonical form. Used by both `opencode.json`
+/// validation and the agent/command file validation in `definitions.rs`.
+pub fn canonical_allowed_roots(project_roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut allowed: Vec<PathBuf> = Vec::new();
+    if let Some(global_dir) = xdg_config_home().map(|base| base.join(CONFIG_DIR_NAME)) {
+        allowed.push(global_dir);
+    }
+    for root in project_roots {
+        allowed.push(root.clone());
+    }
+    allowed
+        .iter()
+        .map(|root| canonicalize_with_missing_tail(root))
+        .collect()
 }
 
 /// Validates that `path` is a writeable `opencode.json` location.
@@ -163,19 +207,7 @@ fn ensure_allowed(path: &Path, project_roots: &[PathBuf]) -> Result<(), ConfigEr
     }
 
     let canonical_parent = canonicalize_with_missing_tail(parent);
-
-    let mut allowed_roots: Vec<PathBuf> = Vec::new();
-    if let Some(global_dir) = xdg_config_home().map(|base| base.join(CONFIG_DIR_NAME)) {
-        allowed_roots.push(global_dir);
-    }
-    for root in project_roots {
-        allowed_roots.push(root.clone());
-    }
-
-    let canonical_roots: Vec<PathBuf> = allowed_roots
-        .iter()
-        .map(|root| canonicalize_with_missing_tail(root))
-        .collect();
+    let canonical_roots = canonical_allowed_roots(project_roots);
 
     if canonical_roots.contains(&canonical_parent) {
         Ok(())
