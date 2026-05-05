@@ -34,7 +34,11 @@ pub fn xdg_config_home() -> Option<PathBuf> {
 }
 
 pub fn global_config_path() -> Option<PathBuf> {
-    Some(xdg_config_home()?.join(CONFIG_DIR_NAME).join(CONFIG_FILE_NAME))
+    Some(
+        xdg_config_home()?
+            .join(CONFIG_DIR_NAME)
+            .join(CONFIG_FILE_NAME),
+    )
 }
 
 pub fn project_config_path(cwd: Option<&PathBuf>) -> Option<PathBuf> {
