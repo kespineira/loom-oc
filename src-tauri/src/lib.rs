@@ -79,10 +79,7 @@ pub fn run() {
                     }
                 };
 
-                if let Err(e) = update
-                    .download_and_install(|_, _| {}, || {})
-                    .await
-                {
+                if let Err(e) = update.download_and_install(|_, _| {}, || {}).await {
                     log::debug!("Updater install failed: {e}");
                 } else {
                     handle.emit("loom:update-available", true).ok();
