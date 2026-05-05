@@ -3,11 +3,12 @@ mod paths;
 
 use std::path::PathBuf;
 
+use crate::config::{ConfigError, ReadResult, WriteResult};
+use crate::paths::{ConfigPaths, ConfigTarget};
+
 use serde_json::Value;
 use tauri::Emitter;
 use tauri_plugin_updater::UpdaterExt;
-use crate::config::{ConfigError, ReadResult, WriteResult};
-use crate::paths::{ConfigPaths, ConfigTarget};
 
 #[tauri::command]
 fn config_paths(cwd: Option<PathBuf>) -> ConfigPaths {
