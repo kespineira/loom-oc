@@ -221,7 +221,8 @@ pub fn write(
         fs::create_dir_all(parent).map_err(map_io(parent.to_path_buf()))?;
     }
 
-    let mut serialized = serde_json::to_string_pretty(value).map_err(|source| ConfigError::Json {
+    let serialized =
+        serde_json::to_string_pretty(value).map_err(|source| ConfigError::Json {
         path: path.clone(),
         source,
     })?;
