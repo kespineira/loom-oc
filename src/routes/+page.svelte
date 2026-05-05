@@ -38,7 +38,7 @@
   import { Badge, Button, Card, DiffViewer, Modal, SidebarNav, Toast } from "$lib/components/ui";
   import { agentFiles, type PendingAgentFileChange } from "$lib/stores/agentFiles.svelte";
   import { commandFiles, type PendingCommandFileChange } from "$lib/stores/commandFiles.svelte";
-  import { previewAgentFileText } from "$lib/agentFile";
+  import { previewAgentFileText, previewAgentJsonFileText } from "$lib/agentFile";
   import { theme } from "$lib/stores/theme.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
   import { validateConfig, type ValidationIssue } from "$lib/schema/validate";
@@ -137,7 +137,12 @@
     }
     for (const change of agentFiles.pending.values()) {
       const before = change.baseRaw;
-      const after = change.action === "delete" ? "" : previewAgentFileText(change.frontmatter, change.body);
+      const after =
+        change.action === "delete"
+          ? ""
+          : change.format === "json"
+            ? previewAgentJsonFileText(change.frontmatter)
+            : previewAgentFileText(change.frontmatter, change.body);
       list.push({
         kind: "agent-file",
         path: change.path,
@@ -417,7 +422,14 @@
   function validateAgentFile(change: PendingAgentFileChange): string | null {
     if (change.action === "delete") return null;
     if (change.frontmatter === null || typeof change.frontmatter !== "object" || Array.isArray(change.frontmatter)) {
-      return "Frontmatter must be a YAML mapping (object).";
+      return change.format === "json"
+        ? "JSON agent file must be a single JSON object."
+        : "Frontmatter must be a YAML mapping (object).";
+    }
+    if (change.format === "json" && change.body.length > 0) {
+      // Defensive: the editor should never construct this state, but if it
+      // does we'd silently drop user input on save. Surface it instead.
+      return "JSON agent files have no separate body — set `prompt` inside the JSON object instead.";
     }
     return null;
   }

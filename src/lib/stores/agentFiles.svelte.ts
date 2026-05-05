@@ -1,27 +1,35 @@
 import { SvelteMap } from "svelte/reactivity";
-import type { AgentFile } from "$lib/tauri/commands";
+import type { AgentFile, AgentFileFormat } from "$lib/tauri/commands";
 
-/** A pending change to a `.opencode/agent[s]/<name>.md` file. The `path`
- *  is the canonical key, since the same logical agent can move between
- *  the singular and plural directories. */
+/** A pending change to a `.opencode/agent[s]/<name>.{md,json}` file. The
+ *  `path` is the canonical key, since the same logical agent can move
+ *  between the singular and plural directories — and a single agent name
+ *  could even exist in both Markdown and JSON variants simultaneously
+ *  (which is a conflict, but the store still tracks them as separate
+ *  rows so the UI can surface that). The `format` discriminator tells
+ *  the save flow which on-disk shape to write. */
 export type PendingAgentFileChange =
   | {
       action: "create" | "update";
       path: string;
       name: string;
+      format: AgentFileFormat;
       frontmatter: Record<string, unknown>;
+      /** Markdown body. Empty string for `format: "json"` (the prompt
+       *  lives in `frontmatter.prompt` for that variant). */
       body: string;
       /** The revision we observed when we last loaded this file. `null`
        *  for create-from-scratch. */
       baseRevision: string | null;
-      /** Original raw text (frontmatter + body) on disk, for diff
-       *  rendering. Empty for `create`. */
+      /** Original raw text on disk, for diff rendering. Empty for
+       *  `create`. */
       baseRaw: string;
     }
   | {
       action: "delete";
       path: string;
       name: string;
+      format: AgentFileFormat;
       baseRevision: string | null;
       baseRaw: string;
     };
