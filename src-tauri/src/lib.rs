@@ -6,7 +6,7 @@ mod projects;
 use std::path::PathBuf;
 
 use crate::config::{ConfigError, ReadResult, WriteResult};
-use crate::definitions::{AgentFile, DefinitionsError, WriteAgentResult};
+use crate::definitions::{AgentFile, CommandFile, DefinitionsError, WriteDefinitionResult};
 use crate::paths::{ConfigPaths, ConfigTarget};
 use crate::projects::{ManagedProject, ProjectsError};
 
@@ -75,7 +75,7 @@ fn write_agent_file(
     frontmatter: Value,
     body: String,
     expected_revision: Option<String>,
-) -> Result<WriteAgentResult, DefinitionsError> {
+) -> Result<WriteDefinitionResult, DefinitionsError> {
     let project_roots = projects::allowed_roots(&app);
     definitions::write_agent_file(path, &frontmatter, &body, expected_revision, &project_roots)
 }
@@ -84,6 +84,40 @@ fn write_agent_file(
 fn delete_agent_file(app: AppHandle, path: PathBuf) -> Result<(), DefinitionsError> {
     let project_roots = projects::allowed_roots(&app);
     definitions::delete_agent_file(path, &project_roots)
+}
+
+#[tauri::command]
+fn list_command_files(
+    app: AppHandle,
+    target: ConfigTarget,
+    cwd: Option<PathBuf>,
+) -> Result<Vec<CommandFile>, DefinitionsError> {
+    let project_roots = projects::allowed_roots(&app);
+    definitions::list_command_files(target, cwd.as_ref(), &project_roots)
+}
+
+#[tauri::command]
+fn read_command_file(app: AppHandle, path: PathBuf) -> Result<CommandFile, DefinitionsError> {
+    let project_roots = projects::allowed_roots(&app);
+    definitions::read_command_file(path, &project_roots)
+}
+
+#[tauri::command]
+fn write_command_file(
+    app: AppHandle,
+    path: PathBuf,
+    frontmatter: Value,
+    body: String,
+    expected_revision: Option<String>,
+) -> Result<WriteDefinitionResult, DefinitionsError> {
+    let project_roots = projects::allowed_roots(&app);
+    definitions::write_command_file(path, &frontmatter, &body, expected_revision, &project_roots)
+}
+
+#[tauri::command]
+fn delete_command_file(app: AppHandle, path: PathBuf) -> Result<(), DefinitionsError> {
+    let project_roots = projects::allowed_roots(&app);
+    definitions::delete_command_file(path, &project_roots)
 }
 
 #[tauri::command]
@@ -124,6 +158,10 @@ pub fn run() {
             read_agent_file,
             write_agent_file,
             delete_agent_file,
+            list_command_files,
+            read_command_file,
+            write_command_file,
+            delete_command_file,
             list_projects,
             add_project,
             remove_project,

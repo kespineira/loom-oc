@@ -1,20 +1,22 @@
-//! File-based definitions for OpenCode (currently agents).
+//! File-based definitions for OpenCode (agents and commands).
 //!
-//! OpenCode supports two ways to declare an agent:
-//!   1. As a key inside `opencode.json` under `agent.<name>` (handled by
-//!      [`crate::config`]).
+//! OpenCode supports two ways to declare an agent or command:
+//!   1. As a key inside `opencode.json` under `agent.<name>` /
+//!      `command.<name>` (handled by [`crate::config`]).
 //!   2. As a standalone Markdown file with YAML frontmatter at
-//!      `<scope_root>/.opencode/agent[s]/<name>.md`. The frontmatter holds
-//!      the same fields (description, model, tools, mode, …) and the
-//!      Markdown body becomes the system prompt.
+//!      `<scope_root>/.opencode/{agent[s]|command[s]}/<name>.md`.
+//!      For agents the body is the system prompt; for commands the body is
+//!      the `template`.
 //!
 //! This module reads, writes, and deletes those files atomically with the
 //! same revision/mtime conflict-detection scheme used for `opencode.json`,
 //! while preserving any unknown frontmatter keys on round-trip.
 //!
-//! The OpenCode docs say plural directory names (`agents/`) are canonical
-//! and singular names (`agent/`) are accepted for backwards compatibility.
-//! We scan **both** when listing and accept either when reading/writing.
+//! The OpenCode docs say the canonical directory names are plural
+//! (`agents/`, `commands/`); singular (`agent/`, `command/`) variants are
+//! also accepted by OpenCode and are scanned here for backwards
+//! compatibility. Both directory names are listed; either is acceptable
+//! when reading or writing.
 
 use std::collections::HashSet;
 use std::fs;
@@ -42,6 +44,32 @@ pub const PROJECT_OPENCODE_DIR: &str = ".opencode";
 /// Both directory names are accepted by OpenCode. Plural is the canonical
 /// modern form; singular is supported for backwards compatibility.
 pub const AGENT_DIRS: &[&str] = &["agents", "agent"];
+pub const COMMAND_DIRS: &[&str] = &["commands", "command"];
+
+/// Discriminates the two flavours of file definitions OpenCode supports.
+/// Used internally by helpers that walk directories or validate paths so
+/// agents and commands share the same code path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefinitionKind {
+    Agent,
+    Command,
+}
+
+impl DefinitionKind {
+    pub fn dirs(self) -> &'static [&'static str] {
+        match self {
+            DefinitionKind::Agent => AGENT_DIRS,
+            DefinitionKind::Command => COMMAND_DIRS,
+        }
+    }
+
+    pub fn parent_reason(self) -> &'static str {
+        match self {
+            DefinitionKind::Agent => "parent must be .opencode/agent or .opencode/agents",
+            DefinitionKind::Command => "parent must be .opencode/command or .opencode/commands",
+        }
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum DefinitionsError {
@@ -49,7 +77,7 @@ pub enum DefinitionsError {
     PathNotAllowed { path: PathBuf, reason: &'static str },
     #[error("scope root could not be resolved")]
     ScopeRootUnresolved,
-    #[error("agent file was modified externally: expected {expected_revision:?}, actual {actual_revision:?}")]
+    #[error("definition file was modified externally: expected {expected_revision:?}, actual {actual_revision:?}")]
     RevisionConflict {
         path: PathBuf,
         expected_revision: Option<String>,
@@ -137,13 +165,33 @@ pub struct AgentFile {
     pub mtime_ms: Option<u128>,
 }
 
+/// `CommandFile` mirrors `AgentFile` exactly so the frontend can use the
+/// same merge/diff machinery for both kinds.
 #[derive(Debug, Serialize)]
-pub struct WriteAgentResult {
+pub struct CommandFile {
+    pub path: PathBuf,
+    pub name: String,
+    pub frontmatter: JsonValue,
+    pub body: String,
+    pub raw: String,
+    pub revision: Option<String>,
+    pub mtime_ms: Option<u128>,
+}
+
+/// Result of [`write_agent_file`] / [`write_command_file`]. Used for both
+/// kinds since the on-disk semantics are identical.
+#[derive(Debug, Serialize)]
+pub struct WriteDefinitionResult {
     pub path: PathBuf,
     pub revision: String,
     pub mtime_ms: Option<u128>,
     pub backup_path: Option<PathBuf>,
 }
+
+/// Backwards-compatible alias for tests / callers that still reference the
+/// pre-refactor name.
+#[allow(dead_code)]
+pub type WriteAgentResult = WriteDefinitionResult;
 
 fn map_io(path: PathBuf) -> impl FnOnce(std::io::Error) -> DefinitionsError {
     move |source| DefinitionsError::Io { path, source }
@@ -173,13 +221,13 @@ fn revision_for(raw: &[u8], metadata: &fs::Metadata) -> (String, Option<u128>) {
     )
 }
 
-/// Resolve the root directory under which `.opencode/agent/` (or `agents/`)
+/// Resolve the root directory under which `.opencode/{agent[s]|command[s]}/`
 /// lives for the given target.
 ///
 /// - Global: the XDG opencode dir itself, e.g. `~/.config/opencode`. The
-///   agent files live directly in `<that>/agent[s]/*.md`.
-/// - Project: the project root. Agent files live in
-///   `<project>/.opencode/agent[s]/*.md`.
+///   files live directly in `<that>/{agent[s]|command[s]}/*.md`.
+/// - Project: the project root. Files live in
+///   `<project>/.opencode/{agent[s]|command[s]}/*.md`.
 pub fn scope_root(target: ConfigTarget, cwd: Option<&PathBuf>) -> Option<PathBuf> {
     match target {
         ConfigTarget::Global => xdg_config_home().map(|base| base.join(CONFIG_DIR_NAME)),
@@ -197,14 +245,17 @@ pub fn opencode_dir(target: ConfigTarget, cwd: Option<&PathBuf>) -> Option<PathB
     }
 }
 
-/// Validate that `path` is a permissible agent-file location, i.e.:
+/// Generic validator for definition files (agents or commands). Validates
+/// that `path` is a permissible location:
 ///   - filename ends with `.md` and the stem is a non-empty plain identifier
-///   - parent directory is one of the allowed agent dirs (singular/plural)
-///     under either the XDG opencode root or a managed project root
+///   - parent directory is one of the allowed dirs for `kind`
+///     (agent[s] or command[s]) under either the XDG opencode root or a
+///     managed project root
 ///   - no part of the path between root and the file is a symlink
-pub fn ensure_allowed_agent_file(
+pub fn ensure_allowed_definition_file(
     path: &Path,
     project_roots: &[PathBuf],
+    kind: DefinitionKind,
 ) -> Result<(), DefinitionsError> {
     let file_stem_ok = path
         .file_stem()
@@ -231,10 +282,10 @@ pub fn ensure_allowed_agent_file(
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or_default();
-    if !AGENT_DIRS.contains(&parent_dir_name) {
+    if !kind.dirs().contains(&parent_dir_name) {
         return Err(DefinitionsError::PathNotAllowed {
             path: path.to_path_buf(),
-            reason: "parent must be .opencode/agent or .opencode/agents",
+            reason: kind.parent_reason(),
         });
     }
 
@@ -264,7 +315,32 @@ pub fn ensure_allowed_agent_file(
     Ok(())
 }
 
-fn split_frontmatter(raw: &str) -> Result<(YamlValue, String), String> {
+/// Backwards-compatible wrapper kept for callers that only deal with agent
+/// files. Not used outside tests today, but exposed to keep the symmetry
+/// with `ensure_allowed_command_file` and to give external callers a stable
+/// kind-specific entry point.
+#[allow(dead_code)]
+pub fn ensure_allowed_agent_file(
+    path: &Path,
+    project_roots: &[PathBuf],
+) -> Result<(), DefinitionsError> {
+    ensure_allowed_definition_file(path, project_roots, DefinitionKind::Agent)
+}
+
+/// Mirror of [`ensure_allowed_agent_file`] for command files.
+#[allow(dead_code)]
+pub fn ensure_allowed_command_file(
+    path: &Path,
+    project_roots: &[PathBuf],
+) -> Result<(), DefinitionsError> {
+    ensure_allowed_definition_file(path, project_roots, DefinitionKind::Command)
+}
+
+/// Generic Markdown-with-YAML-frontmatter parser. Returns `(frontmatter,
+/// body)` where the frontmatter is a YAML mapping (possibly empty) and the
+/// body is the Markdown text that follows the closing `---` (or the whole
+/// file if no frontmatter delimiter is present).
+pub fn parse_md_with_frontmatter(raw: &str) -> Result<(YamlValue, String), String> {
     // Empty file -> empty mapping + empty body.
     if raw.is_empty() {
         return Ok((YamlValue::Mapping(serde_yml::Mapping::new()), String::new()));
@@ -323,7 +399,9 @@ fn json_to_yaml(value: &JsonValue) -> Result<YamlValue, String> {
     serde_yml::to_value(value).map_err(|e| format!("could not encode frontmatter as YAML: {e}"))
 }
 
-fn render_file(frontmatter: &YamlValue, body: &str) -> Result<String, String> {
+/// Generic Markdown-with-YAML-frontmatter emitter. Always produces a
+/// canonical `---\n<yaml>\n---\n\n<body>` shape.
+pub fn emit_md_with_frontmatter(frontmatter: &YamlValue, body: &str) -> Result<String, String> {
     if !frontmatter.is_mapping() {
         return Err("frontmatter must be a YAML mapping".to_string());
     }
@@ -348,7 +426,20 @@ fn render_file(frontmatter: &YamlValue, body: &str) -> Result<String, String> {
     Ok(out)
 }
 
-fn read_agent_at(path: &Path) -> Result<AgentFile, DefinitionsError> {
+/// Read a definition file and return the parsed pieces. The struct shape is
+/// the same for agents and commands, so callers re-pack it into either
+/// `AgentFile` or `CommandFile`.
+struct ParsedDefinition {
+    path: PathBuf,
+    name: String,
+    frontmatter: JsonValue,
+    body: String,
+    raw: String,
+    revision: Option<String>,
+    mtime_ms: Option<u128>,
+}
+
+fn read_definition_at(path: &Path) -> Result<ParsedDefinition, DefinitionsError> {
     let raw_bytes = fs::read(path).map_err(map_io(path.to_path_buf()))?;
     let metadata = fs::metadata(path).map_err(map_io(path.to_path_buf()))?;
     let raw = String::from_utf8(raw_bytes.clone()).map_err(|source| DefinitionsError::Io {
@@ -357,7 +448,7 @@ fn read_agent_at(path: &Path) -> Result<AgentFile, DefinitionsError> {
     })?;
     let (rev, mtime) = revision_for(&raw_bytes, &metadata);
     let (frontmatter_yaml, body) =
-        split_frontmatter(&raw).map_err(|message| DefinitionsError::Frontmatter {
+        parse_md_with_frontmatter(&raw).map_err(|message| DefinitionsError::Frontmatter {
             path: path.to_path_buf(),
             message,
         })?;
@@ -366,7 +457,7 @@ fn read_agent_at(path: &Path) -> Result<AgentFile, DefinitionsError> {
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_string();
-    Ok(AgentFile {
+    Ok(ParsedDefinition {
         path: path.to_path_buf(),
         name,
         frontmatter: yaml_to_json(frontmatter_yaml),
@@ -377,19 +468,50 @@ fn read_agent_at(path: &Path) -> Result<AgentFile, DefinitionsError> {
     })
 }
 
-/// Scan `<scope_root>/.opencode/agent[s]/*.md` (project) or
-/// `<xdg>/opencode/agent[s]/*.md` (global) and return the parsed agents.
-/// Hidden files (leading `.`) and non-`.md` files are skipped.
-pub fn list_agent_files(
+fn read_agent_at(path: &Path) -> Result<AgentFile, DefinitionsError> {
+    let p = read_definition_at(path)?;
+    Ok(AgentFile {
+        path: p.path,
+        name: p.name,
+        frontmatter: p.frontmatter,
+        body: p.body,
+        raw: p.raw,
+        revision: p.revision,
+        mtime_ms: p.mtime_ms,
+    })
+}
+
+fn read_command_at(path: &Path) -> Result<CommandFile, DefinitionsError> {
+    let p = read_definition_at(path)?;
+    Ok(CommandFile {
+        path: p.path,
+        name: p.name,
+        frontmatter: p.frontmatter,
+        body: p.body,
+        raw: p.raw,
+        revision: p.revision,
+        mtime_ms: p.mtime_ms,
+    })
+}
+
+/// Generic directory scan for definition files. Used by both
+/// [`list_agent_files`] and [`list_command_files`].
+fn list_definition_files<T, F>(
     target: ConfigTarget,
     cwd: Option<&PathBuf>,
     project_roots: &[PathBuf],
-) -> Result<Vec<AgentFile>, DefinitionsError> {
+    kind: DefinitionKind,
+    mut read: F,
+) -> Result<Vec<T>, DefinitionsError>
+where
+    F: FnMut(&Path) -> Result<T, DefinitionsError>,
+    T: NamedDefinition,
+{
     let opencode = opencode_dir(target, cwd).ok_or(DefinitionsError::ScopeRootUnresolved)?;
-    let mut results: Vec<AgentFile> = Vec::new();
+    let mut results: Vec<T> = Vec::new();
     let mut seen_paths: HashSet<PathBuf> = HashSet::new();
 
-    for dir_name in AGENT_DIRS {
+    for dir_name in kind.dirs() {
         let dir = opencode.join(dir_name);
         if !dir.is_dir() {
             continue;
@@ -419,29 +541,80 @@ pub fn list_agent_files(
                 continue;
             }
             // Validate before reading so a hostile symlink can't escape.
-            if ensure_allowed_agent_file(&path, project_roots).is_err() {
+            if ensure_allowed_definition_file(&path, project_roots, kind).is_err() {
                 continue;
             }
             let canonical = canonicalize_with_missing_tail(&path);
             if !seen_paths.insert(canonical) {
                 continue;
             }
-            match read_agent_at(&path) {
-                Ok(agent) => results.push(agent),
+            match read(&path) {
+                Ok(parsed) => results.push(parsed),
                 Err(_) => continue,
             }
         }
     }
 
-    results.sort_by(|a, b| a.name.cmp(&b.name));
+    results.sort_by(|a, b| a.def_name().cmp(b.def_name()));
     Ok(results)
+}
+
+/// Tiny trait so the generic `list_definition_files` can sort by `name`.
+trait NamedDefinition {
+    fn def_name(&self) -> &str;
+}
+
+impl NamedDefinition for AgentFile {
+    fn def_name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl NamedDefinition for CommandFile {
+    fn def_name(&self) -> &str {
+        &self.name
+    }
+}
+
+/// Scan `<scope_root>/.opencode/agent[s]/*.md` (project) or
+/// `<xdg>/opencode/agent[s]/*.md` (global) and return the parsed agents.
+/// Hidden files (leading `.`) and non-`.md` files are skipped.
+pub fn list_agent_files(
+    target: ConfigTarget,
+    cwd: Option<&PathBuf>,
+    project_roots: &[PathBuf],
+) -> Result<Vec<AgentFile>, DefinitionsError> {
+    list_definition_files(
+        target,
+        cwd,
+        project_roots,
+        DefinitionKind::Agent,
+        read_agent_at,
+    )
+}
+
+/// Scan `<scope_root>/.opencode/command[s]/*.md` (project) or
+/// `<xdg>/opencode/command[s]/*.md` (global) and return the parsed commands.
+/// Hidden files (leading `.`) and non-`.md` files are skipped.
+pub fn list_command_files(
+    target: ConfigTarget,
+    cwd: Option<&PathBuf>,
+    project_roots: &[PathBuf],
+) -> Result<Vec<CommandFile>, DefinitionsError> {
+    list_definition_files(
+        target,
+        cwd,
+        project_roots,
+        DefinitionKind::Command,
+        read_command_at,
+    )
 }
 
 pub fn read_agent_file(
     path: PathBuf,
     project_roots: &[PathBuf],
 ) -> Result<AgentFile, DefinitionsError> {
-    ensure_allowed_agent_file(&path, project_roots)?;
+    ensure_allowed_definition_file(&path, project_roots, DefinitionKind::Agent)?;
     if !path.exists() {
         return Err(DefinitionsError::Io {
             path: path.clone(),
@@ -449,6 +622,20 @@ pub fn read_agent_file(
         });
     }
     read_agent_at(&path)
+}
+
+pub fn read_command_file(
+    path: PathBuf,
+    project_roots: &[PathBuf],
+) -> Result<CommandFile, DefinitionsError> {
+    ensure_allowed_definition_file(&path, project_roots, DefinitionKind::Command)?;
+    if !path.exists() {
+        return Err(DefinitionsError::Io {
+            path: path.clone(),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "file does not exist"),
+        });
+    }
+    read_command_at(&path)
 }
 
 fn current_revision(path: &Path) -> Result<(Option<String>, Option<u128>), DefinitionsError> {
@@ -461,14 +648,19 @@ fn current_revision(path: &Path) -> Result<(Option<String>, Option<u128>), Defin
     Ok((Some(rev), mtime))
 }
 
-pub fn write_agent_file(
+/// Shared writer used by both kinds. Identical I/O semantics: validate path,
+/// reject stale revision, write atomically via `<name>.md.tmp` + rename,
+/// keep a `.bak` copy if a previous version existed.
+fn write_definition_file(
     path: PathBuf,
     frontmatter: &JsonValue,
     body: &str,
     expected_revision: Option<String>,
     project_roots: &[PathBuf],
-) -> Result<WriteAgentResult, DefinitionsError> {
-    ensure_allowed_agent_file(&path, project_roots)?;
+    kind: DefinitionKind,
+    fallback_filename: &str,
+) -> Result<WriteDefinitionResult, DefinitionsError> {
+    ensure_allowed_definition_file(&path, project_roots, kind)?;
 
     if !frontmatter.is_object() {
         return Err(DefinitionsError::Frontmatter {
@@ -491,10 +683,11 @@ pub fn write_agent_file(
         path: path.clone(),
         message,
     })?;
-    let serialized = render_file(&yaml, body).map_err(|message| DefinitionsError::Frontmatter {
-        path: path.clone(),
-        message,
-    })?;
+    let serialized =
+        emit_md_with_frontmatter(&yaml, body).map_err(|message| DefinitionsError::Frontmatter {
+            path: path.clone(),
+            message,
+        })?;
 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(map_io(parent.to_path_buf()))?;
@@ -505,7 +698,7 @@ pub fn write_agent_file(
             "{}.bak",
             path.file_name()
                 .and_then(|n| n.to_str())
-                .unwrap_or("agent.md")
+                .unwrap_or(fallback_filename)
         ));
         fs::copy(&path, &backup).map_err(map_io(backup.clone()))?;
         Some(backup)
@@ -523,7 +716,7 @@ pub fn write_agent_file(
     fs::rename(&tmp, &path).map_err(map_io(path.clone()))?;
 
     let (rev, mtime) = current_revision(&path)?;
-    Ok(WriteAgentResult {
+    Ok(WriteDefinitionResult {
         path,
         revision: rev.unwrap_or_default(),
         mtime_ms: mtime,
@@ -531,8 +724,49 @@ pub fn write_agent_file(
     })
 }
 
-pub fn delete_agent_file(path: PathBuf, project_roots: &[PathBuf]) -> Result<(), DefinitionsError> {
-    ensure_allowed_agent_file(&path, project_roots)?;
+pub fn write_agent_file(
+    path: PathBuf,
+    frontmatter: &JsonValue,
+    body: &str,
+    expected_revision: Option<String>,
+    project_roots: &[PathBuf],
+) -> Result<WriteDefinitionResult, DefinitionsError> {
+    write_definition_file(
+        path,
+        frontmatter,
+        body,
+        expected_revision,
+        project_roots,
+        DefinitionKind::Agent,
+        "agent.md",
+    )
+}
+
+pub fn write_command_file(
+    path: PathBuf,
+    frontmatter: &JsonValue,
+    body: &str,
+    expected_revision: Option<String>,
+    project_roots: &[PathBuf],
+) -> Result<WriteDefinitionResult, DefinitionsError> {
+    write_definition_file(
+        path,
+        frontmatter,
+        body,
+        expected_revision,
+        project_roots,
+        DefinitionKind::Command,
+        "command.md",
+    )
+}
+
+fn delete_definition_file(
+    path: PathBuf,
+    project_roots: &[PathBuf],
+    kind: DefinitionKind,
+    fallback_filename: &str,
+) -> Result<(), DefinitionsError> {
+    ensure_allowed_definition_file(&path, project_roots, kind)?;
     if !path.exists() {
         return Ok(());
     }
@@ -541,11 +775,22 @@ pub fn delete_agent_file(path: PathBuf, project_roots: &[PathBuf]) -> Result<(),
         "{}.bak",
         path.file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("agent.md")
+            .unwrap_or(fallback_filename)
     ));
     let _ = fs::copy(&path, &backup);
     fs::remove_file(&path).map_err(map_io(path.clone()))?;
     Ok(())
+}
+
+pub fn delete_agent_file(path: PathBuf, project_roots: &[PathBuf]) -> Result<(), DefinitionsError> {
+    delete_definition_file(path, project_roots, DefinitionKind::Agent, "agent.md")
+}
+
+pub fn delete_command_file(
+    path: PathBuf,
+    project_roots: &[PathBuf],
+) -> Result<(), DefinitionsError> {
+    delete_definition_file(path, project_roots, DefinitionKind::Command, "command.md")
 }
 
 #[cfg(test)]
@@ -562,6 +807,14 @@ mod tests {
         dir.path().join(".opencode").join("agents")
     }
 
+    fn command_dir(dir: &TempDir) -> PathBuf {
+        dir.path().join(".opencode").join("command")
+    }
+
+    fn commands_dir(dir: &TempDir) -> PathBuf {
+        dir.path().join(".opencode").join("commands")
+    }
+
     fn project_roots(dir: &TempDir) -> Vec<PathBuf> {
         vec![dir.path().to_path_buf()]
     }
@@ -570,10 +823,14 @@ mod tests {
         agent_dir(dir).join(format!("{name}.md"))
     }
 
+    fn command_file(dir: &TempDir, name: &str) -> PathBuf {
+        command_dir(dir).join(format!("{name}.md"))
+    }
+
     #[test]
     fn split_frontmatter_separates_yaml_and_body() {
         let raw = "---\nfoo: bar\nlist:\n  - 1\n  - 2\n---\nHello body\n";
-        let (front, body) = split_frontmatter(raw).unwrap();
+        let (front, body) = parse_md_with_frontmatter(raw).unwrap();
         assert!(front.is_mapping());
         assert_eq!(body, "Hello body\n");
     }
@@ -581,14 +838,14 @@ mod tests {
     #[test]
     fn split_frontmatter_handles_missing_close() {
         let raw = "---\nfoo: bar\n";
-        let err = split_frontmatter(raw).unwrap_err();
+        let err = parse_md_with_frontmatter(raw).unwrap_err();
         assert!(err.contains("missing its closing"));
     }
 
     #[test]
     fn split_frontmatter_treats_no_delimiter_as_pure_body() {
         let raw = "no frontmatter here\n";
-        let (front, body) = split_frontmatter(raw).unwrap();
+        let (front, body) = parse_md_with_frontmatter(raw).unwrap();
         assert!(front.as_mapping().unwrap().is_empty());
         assert_eq!(body, raw);
     }
@@ -596,15 +853,22 @@ mod tests {
     #[test]
     fn render_round_trip_preserves_unknown_fields() {
         let raw = "---\ndescription: x\nweird_unknown: 42\nnested:\n  a: 1\n  b: [1, 2]\n---\nbody text\n";
-        let (front, body) = split_frontmatter(raw).unwrap();
-        let rendered = render_file(&front, &body).unwrap();
-        let (front2, body2) = split_frontmatter(&rendered).unwrap();
+        let (front, body) = parse_md_with_frontmatter(raw).unwrap();
+        let rendered = emit_md_with_frontmatter(&front, &body).unwrap();
+        let (front2, body2) = parse_md_with_frontmatter(&rendered).unwrap();
         assert_eq!(front, front2);
         assert_eq!(body2.trim(), "body text");
     }
 
     fn write_initial_agent(dir: &TempDir, name: &str, raw: &str) -> PathBuf {
         let path = agent_file(dir, name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, raw).unwrap();
+        path
+    }
+
+    fn write_initial_command(dir: &TempDir, name: &str, raw: &str) -> PathBuf {
+        let path = command_file(dir, name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, raw).unwrap();
         path
@@ -833,5 +1097,159 @@ mod tests {
         let path = agent_file(&dir, "ok");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         ensure_allowed_agent_file(&path, &project_roots(&dir)).unwrap();
+    }
+
+    // -- Command-file tests ---------------------------------------------------
+
+    #[test]
+    fn list_command_files_finds_singular_dir() {
+        let dir = TempDir::new().unwrap();
+        write_initial_command(
+            &dir,
+            "build",
+            "---\ndescription: Run the build\nagent: build\n---\nRun pnpm build.\n",
+        );
+        let commands = list_command_files(
+            ConfigTarget::Project,
+            Some(&dir.path().to_path_buf()),
+            &project_roots(&dir),
+        )
+        .unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].name, "build");
+        assert_eq!(commands[0].body.trim(), "Run pnpm build.");
+        assert_eq!(
+            commands[0].frontmatter.get("agent").unwrap().as_str(),
+            Some("build"),
+        );
+    }
+
+    #[test]
+    fn list_command_files_finds_plural_dir() {
+        let dir = TempDir::new().unwrap();
+        let path = commands_dir(&dir).join("test.md");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "---\ndescription: Run tests\n---\nRun pnpm test.\n").unwrap();
+        let commands = list_command_files(
+            ConfigTarget::Project,
+            Some(&dir.path().to_path_buf()),
+            &project_roots(&dir),
+        )
+        .unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].name, "test");
+    }
+
+    #[test]
+    fn write_then_read_command_round_trip_preserves_unknown_fields() {
+        let dir = TempDir::new().unwrap();
+        let path = command_file(&dir, "deploy");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let frontmatter = json!({
+            "description": "Deploy the app",
+            "agent": "build",
+            "subtask": false,
+            "weird_unknown": ["a", "b"],
+            "nested": { "x": 1 }
+        });
+        write_command_file(
+            path.clone(),
+            &frontmatter,
+            "pnpm deploy && smoke-test\n",
+            None,
+            &project_roots(&dir),
+        )
+        .unwrap();
+        let loaded = read_command_file(path.clone(), &project_roots(&dir)).unwrap();
+        assert_eq!(loaded.frontmatter, frontmatter);
+        assert_eq!(loaded.body.trim(), "pnpm deploy && smoke-test");
+    }
+
+    #[test]
+    fn write_command_rejects_path_outside_command_dir() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("evil.md");
+        let err =
+            write_command_file(path, &json!({}), "x", None, &project_roots(&dir)).unwrap_err();
+        match err {
+            DefinitionsError::PathNotAllowed { reason, .. } => {
+                assert!(reason.contains("command"));
+            }
+            other => panic!("expected PathNotAllowed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn write_command_rejects_nested_subdir() {
+        let dir = TempDir::new().unwrap();
+        let path = command_dir(&dir).join("sub").join("evil.md");
+        let err =
+            write_command_file(path, &json!({}), "x", None, &project_roots(&dir)).unwrap_err();
+        assert!(matches!(err, DefinitionsError::PathNotAllowed { .. }));
+    }
+
+    #[test]
+    fn descendant_command_path_under_managed_root_is_allowed() {
+        let dir = TempDir::new().unwrap();
+        let path = command_file(&dir, "ok");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        ensure_allowed_command_file(&path, &project_roots(&dir)).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn ensure_allowed_rejects_symlinked_command_dir() {
+        let dir = TempDir::new().unwrap();
+        let real = dir.path().join("real_commands");
+        fs::create_dir_all(&real).unwrap();
+        let opencode = dir.path().join(".opencode");
+        fs::create_dir_all(&opencode).unwrap();
+        let link = opencode.join("command");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let path = link.join("foo.md");
+        let err = ensure_allowed_command_file(&path, &project_roots(&dir)).unwrap_err();
+        assert!(matches!(err, DefinitionsError::PathNotAllowed { .. }));
+    }
+
+    #[test]
+    fn write_command_with_stale_revision_returns_conflict() {
+        let dir = TempDir::new().unwrap();
+        let path = command_file(&dir, "build");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write_command_file(
+            path.clone(),
+            &json!({"description": "v1"}),
+            "first",
+            None,
+            &project_roots(&dir),
+        )
+        .unwrap();
+        let stale: Option<String> = Some("not-the-real-revision".into());
+        let err = write_command_file(
+            path.clone(),
+            &json!({"description": "v2"}),
+            "second",
+            stale,
+            &project_roots(&dir),
+        )
+        .unwrap_err();
+        assert!(matches!(err, DefinitionsError::RevisionConflict { .. }));
+    }
+
+    #[test]
+    fn delete_command_removes_file() {
+        let dir = TempDir::new().unwrap();
+        let path = command_file(&dir, "build");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write_command_file(
+            path.clone(),
+            &json!({"description": "v1"}),
+            "first",
+            None,
+            &project_roots(&dir),
+        )
+        .unwrap();
+        delete_command_file(path.clone(), &project_roots(&dir)).unwrap();
+        assert!(!path.exists());
     }
 }
