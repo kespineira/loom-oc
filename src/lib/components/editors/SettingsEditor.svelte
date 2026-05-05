@@ -53,7 +53,8 @@
         { value: "WARN", label: "WARN" },
         { value: "ERROR", label: "ERROR" },
       ]}
-      onchange={(event) => update({ logLevel: (event.currentTarget as HTMLSelectElement).value as OpenCodeConfig["logLevel"] })}
+      onchange={(event) =>
+        update({ logLevel: (event.currentTarget as HTMLSelectElement).value as OpenCodeConfig["logLevel"] })}
     />
   </div>
 
@@ -83,10 +84,7 @@
 
     <div class="field field--inline">
       <span class="field__label">Enable mDNS</span>
-      <Toggle
-        checked={config.server?.mdns ?? false}
-        onCheckedChange={(checked) => updateServer({ mdns: checked })}
-      />
+      <Toggle checked={config.server?.mdns ?? false} onCheckedChange={(checked) => updateServer({ mdns: checked })} />
     </div>
 
     {#if config.server?.mdns}
@@ -96,7 +94,8 @@
           id="mdnsDomain"
           value={config.server?.mdnsDomain ?? ""}
           placeholder="opencode.local"
-          oninput={(event) => updateServer({ mdnsDomain: (event.currentTarget as HTMLInputElement).value || undefined })}
+          oninput={(event) =>
+            updateServer({ mdnsDomain: (event.currentTarget as HTMLInputElement).value || undefined })}
         />
       </div>
     {/if}

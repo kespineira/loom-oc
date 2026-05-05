@@ -36,15 +36,15 @@ Get the `.dmg` from the [GitHub Releases page](https://github.com/kespineira/loo
 
 ## Shortcuts
 
-| Shortcut | Action |
-| --- | --- |
-| `Cmd+K` / `Ctrl+K` | Open the command palette |
-| `Cmd+S` / `Ctrl+S` | Validate and review save changes |
-| `Cmd+Z` / `Ctrl+Z` | Undo config change when focus is outside a text field |
+| Shortcut                       | Action                                                |
+| ------------------------------ | ----------------------------------------------------- |
+| `Cmd+K` / `Ctrl+K`             | Open the command palette                              |
+| `Cmd+S` / `Ctrl+S`             | Validate and review save changes                      |
+| `Cmd+Z` / `Ctrl+Z`             | Undo config change when focus is outside a text field |
 | `Cmd+Shift+Z` / `Ctrl+Shift+Z` | Redo config change when focus is outside a text field |
-| `Cmd+\` / `Ctrl+\` | Toggle the sidebar |
-| `Cmd+1` through `Cmd+7` | Jump between editor sections |
-| `Esc` | Close dialogs |
+| `Cmd+\` / `Ctrl+\`             | Toggle the sidebar                                    |
+| `Cmd+1` through `Cmd+7`        | Jump between editor sections                          |
+| `Esc`                          | Close dialogs                                         |
 
 ## Stack
 
@@ -126,15 +126,15 @@ cd src-tauri && cargo clippy --all-targets -- -D warnings
 
 ## Scripts
 
-| Script | Description |
-| --- | --- |
-| `pnpm dev` | SvelteKit dev server |
-| `pnpm build` | SvelteKit static build |
-| `pnpm check` | `svelte-kit sync` plus `svelte-check` |
-| `pnpm test` | Vitest unit tests |
+| Script              | Description                                 |
+| ------------------- | ------------------------------------------- |
+| `pnpm dev`          | SvelteKit dev server                        |
+| `pnpm build`        | SvelteKit static build                      |
+| `pnpm check`        | `svelte-kit sync` plus `svelte-check`       |
+| `pnpm test`         | Vitest unit tests                           |
 | `pnpm schema:fetch` | Fetch and regenerate `OpenCodeConfig` types |
-| `pnpm tauri:dev` | Tauri dev app |
-| `pnpm tauri:build` | Tauri release build |
+| `pnpm tauri:dev`    | Tauri dev app                               |
+| `pnpm tauri:build`  | Tauri release build                         |
 
 ## License
 

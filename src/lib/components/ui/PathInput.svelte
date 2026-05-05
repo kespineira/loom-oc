@@ -31,22 +31,8 @@
 </script>
 
 <div class="path" class:is-invalid={invalid}>
-  <input
-    {id}
-    type="text"
-    {placeholder}
-    {disabled}
-    bind:value
-    aria-invalid={invalid || undefined}
-    class="path__input"
-  />
-  <button
-    type="button"
-    class="path__browse"
-    onclick={browse}
-    {disabled}
-    aria-label="Browse"
-  >
+  <input {id} type="text" {placeholder} {disabled} bind:value aria-invalid={invalid || undefined} class="path__input" />
+  <button type="button" class="path__browse" onclick={browse} {disabled} aria-label="Browse">
     <FolderOpen size={14} />
     <span>Browse</span>
   </button>

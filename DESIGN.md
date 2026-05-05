@@ -27,43 +27,43 @@ The palette is neutral-cool with a single warm accent (amber). Dark by default; 
 ```css
 :root {
   /* Surfaces */
-  --bg-0: #0d0f12;          /* window background */
-  --bg-1: #14171c;          /* panels, cards */
-  --bg-2: #1b1f26;          /* elevated, hover */
-  --bg-3: #232830;          /* hover over bg-2, table headers */
+  --bg-0: #0d0f12; /* window background */
+  --bg-1: #14171c; /* panels, cards */
+  --bg-2: #1b1f26; /* elevated, hover */
+  --bg-3: #232830; /* hover over bg-2, table headers */
 
   /* Borders */
-  --border-subtle:  #232830;
+  --border-subtle: #232830;
   --border-default: #2d333d;
-  --border-strong:  #3a4250;
+  --border-strong: #3a4250;
 
   /* Text */
-  --text-primary:   #e6e8eb;
+  --text-primary: #e6e8eb;
   --text-secondary: #a0a6b0;
-  --text-tertiary:  #6b7280;
-  --text-disabled:  #4a5160;
+  --text-tertiary: #6b7280;
+  --text-disabled: #4a5160;
 
   /* Accent (single, amber) */
-  --accent:        #e8a849;
-  --accent-hover:  #f0b65f;
-  --accent-muted:  #2a2118;
-  --accent-text:   #1a1410;
+  --accent: #e8a849;
+  --accent-hover: #f0b65f;
+  --accent-muted: #2a2118;
+  --accent-text: #1a1410;
 
   /* Semantic states */
-  --success:       #4ade80;
+  --success: #4ade80;
   --success-muted: #14271c;
-  --warning:       #fbbf24;
+  --warning: #fbbf24;
   --warning-muted: #2a2114;
-  --danger:        #f87171;
-  --danger-muted:  #2a1818;
-  --info:          #60a5fa;
-  --info-muted:    #14202e;
+  --danger: #f87171;
+  --danger-muted: #2a1818;
+  --info: #60a5fa;
+  --info-muted: #14202e;
 
   /* Diff viewer */
-  --diff-add-bg:        rgba(74, 222, 128, 0.12);
-  --diff-add-border:    rgba(74, 222, 128, 0.40);
-  --diff-remove-bg:     rgba(248, 113, 113, 0.12);
-  --diff-remove-border: rgba(248, 113, 113, 0.40);
+  --diff-add-bg: rgba(74, 222, 128, 0.12);
+  --diff-add-border: rgba(74, 222, 128, 0.4);
+  --diff-remove-bg: rgba(248, 113, 113, 0.12);
+  --diff-remove-border: rgba(248, 113, 113, 0.4);
 }
 
 [data-theme="light"] {
@@ -72,19 +72,19 @@ The palette is neutral-cool with a single warm accent (amber). Dark by default; 
   --bg-2: #f4f4f5;
   --bg-3: #e8e8eb;
 
-  --border-subtle:  #e8e8eb;
+  --border-subtle: #e8e8eb;
   --border-default: #d4d4d8;
-  --border-strong:  #a1a1aa;
+  --border-strong: #a1a1aa;
 
-  --text-primary:   #18181b;
+  --text-primary: #18181b;
   --text-secondary: #52525b;
-  --text-tertiary:  #71717a;
-  --text-disabled:  #a1a1aa;
+  --text-tertiary: #71717a;
+  --text-disabled: #a1a1aa;
 
-  --accent:        #b45309;
-  --accent-hover:  #92400e;
-  --accent-muted:  #fef3c7;
-  --accent-text:   #ffffff;
+  --accent: #b45309;
+  --accent-hover: #92400e;
+  --accent-muted: #fef3c7;
+  --accent-text: #ffffff;
 }
 ```
 
@@ -107,31 +107,31 @@ Three mental categories:
   --font-sans: "Inter", -apple-system, "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", Menlo, monospace;
 
-  --text-xs:   11px;
-  --text-sm:   12px;
-  --text-base: 13px;   /* body. Yes, 13. The app is dense. */
-  --text-md:   14px;
-  --text-lg:   16px;
-  --text-xl:   20px;
-  --text-2xl:  24px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px; /* body. Yes, 13. The app is dense. */
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
 
-  --leading-tight:   1.30;
-  --leading-normal:  1.50;
+  --leading-tight: 1.3;
+  --leading-normal: 1.5;
   --leading-relaxed: 1.65;
 }
 ```
 
 **Hierarchy**
 
-| Level   | Size | Weight | Usage                                              |
-| ------- | ---- | ------ | -------------------------------------------------- |
-| Display | 24   | 600    | Main app header, once per screen                   |
-| H1      | 20   | 600    | Page title (Agents, MCP Servers, Permissions)      |
-| H2      | 16   | 600    | Section title within a page                        |
-| H3      | 14   | 600    | Subsection, group label                            |
-| Body    | 13   | 400    | Default body text, descriptions                    |
-| Label   | 12   | 500    | Form labels                                        |
-| Caption | 11   | 400    | Helper text, metadata, badges                      |
+| Level   | Size | Weight | Usage                                         |
+| ------- | ---- | ------ | --------------------------------------------- |
+| Display | 24   | 600    | Main app header, once per screen              |
+| H1      | 20   | 600    | Page title (Agents, MCP Servers, Permissions) |
+| H2      | 16   | 600    | Section title within a page                   |
+| H3      | 14   | 600    | Subsection, group label                       |
+| Body    | 13   | 400    | Default body text, descriptions               |
+| Label   | 12   | 500    | Form labels                                   |
+| Caption | 11   | 400    | Helper text, metadata, badges                 |
 
 ### 2.3 Spacing
 
@@ -139,13 +139,13 @@ Three mental categories:
 
 ```css
 :root {
-  --space-1:  4px;
-  --space-2:  8px;
-  --space-3:  12px;
-  --space-4:  16px;
-  --space-5:  24px;
-  --space-6:  32px;
-  --space-8:  48px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-8: 48px;
   --space-10: 64px;
 }
 ```
@@ -154,10 +154,10 @@ Three mental categories:
 
 ```css
 :root {
-  --radius-sm: 4px;   /* badges, tags */
-  --radius-md: 6px;   /* inputs, buttons */
-  --radius-lg: 8px;   /* cards, panels */
-  --radius-xl: 12px;  /* modals */
+  --radius-sm: 4px; /* badges, tags */
+  --radius-md: 6px; /* inputs, buttons */
+  --radius-lg: 8px; /* cards, panels */
+  --radius-xl: 12px; /* modals */
 }
 ```
 
@@ -167,9 +167,9 @@ Sparingly used. In dark mode, shadows are nearly invisible — use borders for s
 
 ```css
 :root {
-  --shadow-sm: 0 1px 2px  rgba(0, 0, 0, 0.30);
-  --shadow-md: 0 4px 8px  rgba(0, 0, 0, 0.40);
-  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.50);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 8px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.5);
 }
 ```
 
@@ -177,8 +177,8 @@ Sparingly used. In dark mode, shadows are nearly invisible — use borders for s
 
 ```css
 :root {
-  --sidebar-width:    220px;
-  --titlebar-height:  36px;
+  --sidebar-width: 220px;
+  --titlebar-height: 36px;
   --statusbar-height: 28px;
 }
 ```
@@ -187,9 +187,9 @@ Sparingly used. In dark mode, shadows are nearly invisible — use borders for s
 
 ```css
 :root {
-  --duration-fast:   100ms;
+  --duration-fast: 100ms;
   --duration-normal: 150ms;
-  --duration-slow:   250ms;
+  --duration-slow: 250ms;
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
 }
 ```
@@ -234,20 +234,20 @@ Three-zone window:
 
 Three hierarchies plus one dangerous variant. Nothing else — no "ghost pill", no "subtle outline".
 
-| Variant   | Background        | Text             | Border            | When                                    |
-| --------- | ----------------- | ---------------- | ----------------- | --------------------------------------- |
-| Primary   | `--accent`        | `--accent-text`  | none              | One per view: Save, Create, Connect     |
-| Secondary | `--bg-2`          | `--text-primary` | `--border-default`| Default for most actions                |
-| Ghost     | transparent       | `--text-secondary`| none             | Toolbars, near inputs, table headers    |
-| Danger    | `--danger-muted`  | `--danger`       | `--danger`        | Delete, revoke, destructive             |
+| Variant   | Background       | Text               | Border             | When                                 |
+| --------- | ---------------- | ------------------ | ------------------ | ------------------------------------ |
+| Primary   | `--accent`       | `--accent-text`    | none               | One per view: Save, Create, Connect  |
+| Secondary | `--bg-2`         | `--text-primary`   | `--border-default` | Default for most actions             |
+| Ghost     | transparent      | `--text-secondary` | none               | Toolbars, near inputs, table headers |
+| Danger    | `--danger-muted` | `--danger`         | `--danger`         | Delete, revoke, destructive          |
 
 **Sizes**
 
-| Size | Height | Padding (v/h) | Used in                          |
-| ---- | ------ | ------------- | -------------------------------- |
-| sm   | 28     | 4 / 12        | Table actions, inline            |
-| md   | 32     | 6 / 14        | Default                          |
-| lg   | 40     | 8 / 16        | Onboarding CTAs only             |
+| Size | Height | Padding (v/h) | Used in               |
+| ---- | ------ | ------------- | --------------------- |
+| sm   | 28     | 4 / 12        | Table actions, inline |
+| md   | 32     | 6 / 14        | Default               |
+| lg   | 40     | 8 / 16        | Onboarding CTAs only  |
 
 Loading state: spinner replaces icon (or appears left of text), button stays same width, disabled while loading.
 
@@ -330,7 +330,7 @@ Small pills for state (connected, error, draft, modified):
 
 State patterns that are easy to forget but matter most:
 
-- **Empty state.** Every empty list has a placeholder with a short message and a CTA. Example: *"No agents configured yet — Create your first agent."*
+- **Empty state.** Every empty list has a placeholder with a short message and a CTA. Example: _"No agents configured yet — Create your first agent."_
 - **Loading.** No full-screen spinners. Use skeleton loaders inside cards and rows. Inline spinners only inside buttons triggering an async action.
 - **Error.** Banner above the affected content in `--danger-muted` / `--danger`, with a "Retry" or "Show details" action.
 - **Dirty.** Any unsaved change paints an `--accent` dot next to the section title and in the statusbar. The Save button enables and shifts to Primary.
@@ -376,7 +376,7 @@ UI copy is part of the design system.
 - Sentence case for everything. Never Title Case Buttons.
 - Verbs in buttons, not nouns. "Save changes", not "Save changes button" or "Confirmation".
 - No exclamation marks.
-- Errors describe what happened and what to do, in that order. Bad: *"Something went wrong."* Good: *"Couldn't write to opencode.json — check file permissions and try again."*
+- Errors describe what happened and what to do, in that order. Bad: _"Something went wrong."_ Good: _"Couldn't write to opencode.json — check file permissions and try again."_
 - Use the user's terminology: "agent", "provider", "MCP server", "permission" — match OpenCode's own docs verbatim.
 
 ---

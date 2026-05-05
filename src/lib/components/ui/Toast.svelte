@@ -21,12 +21,7 @@
           <p class="toast__description">{toast.description}</p>
         {/if}
       </div>
-      <button
-        type="button"
-        class="toast__close"
-        aria-label="Dismiss"
-        onclick={() => toasts.dismiss(toast.id)}
-      >
+      <button type="button" class="toast__close" aria-label="Dismiss" onclick={() => toasts.dismiss(toast.id)}>
         <span>×</span>
       </button>
     </div>

@@ -103,7 +103,7 @@
     <div class="section">
       <h3>Tool defaults</h3>
       <p>Click to cycle allow → ask → deny. Shift-click applies a value to the column.</p>
-      <PermissionMatrix rows={rows} {columns} value={matrixValue} onChange={setMatrix} />
+      <PermissionMatrix {rows} {columns} value={matrixValue} onChange={setMatrix} />
     </div>
 
     <div class="field">

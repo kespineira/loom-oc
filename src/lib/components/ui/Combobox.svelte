@@ -30,17 +30,13 @@
   let listEl = $state<HTMLUListElement>();
 
   const selectedLabel = $derived(
-    value !== null && value !== undefined
-      ? (options.find((o) => o.value === value)?.label ?? String(value))
-      : "",
+    value !== null && value !== undefined ? (options.find((o) => o.value === value)?.label ?? String(value)) : "",
   );
 
   const filtered = $derived.by(() => {
     if (!query.trim()) return options;
     const q = query.toLowerCase();
-    return options.filter(
-      (o) => o.label.toLowerCase().includes(q) || String(o.value).toLowerCase().includes(q),
-    );
+    return options.filter((o) => o.label.toLowerCase().includes(q) || String(o.value).toLowerCase().includes(q));
   });
 
   function openMenu() {

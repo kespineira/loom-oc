@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { RefreshCw, Sun, Moon, Save, X, Sidebar, Undo2, Redo2, Command as CommandIcon } from "lucide-svelte";
+  import { RefreshCw, Sun, Moon, Save, Sidebar, Undo2, Redo2, Command as CommandIcon } from "lucide-svelte";
   import {
     appVersion,
     configPaths,
@@ -9,7 +9,7 @@
     type ConfigPaths,
     type ConfigTarget,
   } from "$lib/tauri/commands";
-  import { Badge, Button, Card, DiffViewer, SidebarNav, Toast } from "$lib/components/ui";
+  import { Badge, Button, Card, DiffViewer, Modal, SidebarNav, Toast } from "$lib/components/ui";
   import { theme } from "$lib/stores/theme.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
   import { validateConfig, type ValidationIssue } from "$lib/schema/validate";
@@ -86,7 +86,7 @@
       description: sidebarCollapsed ? "Expand navigation" : "Collapse navigation",
       shortcut: "⌘\\",
       disabled: false,
-      run: () => sidebarCollapsed = !sidebarCollapsed,
+      run: () => (sidebarCollapsed = !sidebarCollapsed),
     },
     {
       id: "theme",
@@ -248,10 +248,12 @@
   }
 
   function isEditingText(target: EventTarget | null) {
-    return target instanceof HTMLInputElement
-      || target instanceof HTMLTextAreaElement
-      || target instanceof HTMLSelectElement
-      || (target instanceof HTMLElement && target.isContentEditable);
+    return (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    );
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -304,211 +306,199 @@
   <SidebarNav active={activeTab} dirty={isDirty} collapsed={sidebarCollapsed} onSelect={setActiveTab} />
 
   <section class="workspace">
-  <header class="page__header">
-    <div>
-      <h1 class="page__title">Loom <span class="page__version">v{version}</span></h1>
-      <p class="page__subtitle">
-        Visual config editor for OpenCode
-      </p>
-    </div>
-    <div class="page__toolbar">
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label="Toggle sidebar"
-        onclick={() => sidebarCollapsed = !sidebarCollapsed}
-      >
-        {#snippet iconLeft()}<Sidebar size={16} />{/snippet}
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label="Open command palette"
-        onclick={openCommandPalette}
-      >
-        {#snippet iconLeft()}<CommandIcon size={16} />{/snippet}
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label="Undo config change"
-        onclick={undoConfig}
-        disabled={!undoStack.length}
-      >
-        {#snippet iconLeft()}<Undo2 size={16} />{/snippet}
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label="Redo config change"
-        onclick={redoConfig}
-        disabled={!redoStack.length}
-      >
-        {#snippet iconLeft()}<Redo2 size={16} />{/snippet}
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-label="Toggle theme"
-        onclick={() => theme.toggle()}
-      >
-        {#snippet iconLeft()}
-          {#if theme.value === "dark"}
-            <Sun size={16} />
-          {:else}
-            <Moon size={16} />
-          {/if}
-        {/snippet}
-      </Button>
-      <Button
-        variant="secondary"
-        size="sm"
-        onclick={() => refresh(activeTarget)}
-        {loading}
-      >
-        {#snippet iconLeft()}<RefreshCw size={14} />{/snippet}
-        Refresh
-      </Button>
-      <Button
-        variant="primary"
-        size="sm"
-        onclick={requestSave}
-        loading={saving}
-        disabled={!config || !isDirty || saving}
-      >
-        {#snippet iconLeft()}<Save size={14} />{/snippet}
-        Save{isDirty ? " *" : ""}
-      </Button>
-    </div>
-  </header>
-
-  {#if error}
-    <Card title="Error" tone="danger">
-      <pre class="errbox">{error}</pre>
-    </Card>
-  {/if}
-
-  {#if validationIssues.length}
-    <Card title="Validation errors" tone="danger">
-      <ul class="validation-list">
-        {#each validationIssues as issue}
-          <li><code>{issue.path}</code> {issue.message}</li>
-        {/each}
-      </ul>
-    </Card>
-  {/if}
-
-  {#if paths}
-    <Card title="Config path" description="Editing {activeTarget} config.">
-      <div class="scope-toggle" aria-label="Config scope">
-        <button class:active={activeTarget === "global"} type="button" onclick={() => changeTarget("global")}>Global</button>
-        <button class:active={activeTarget === "project"} type="button" onclick={() => changeTarget("project")}>Project</button>
+    <header class="page__header">
+      <div>
+        <h1 class="page__title">
+          Loom
+          <span class="page__version">v{version}</span>
+          {#if isDirty}<span class="page__dirty" aria-label="Unsaved changes" title="Unsaved changes"></span>{/if}
+        </h1>
+        <p class="page__subtitle">Visual config editor for OpenCode</p>
       </div>
-      <code>{activePath ?? "(unknown path)"}</code>
-      {#if activeExists}
-        <Badge tone="success">exists</Badge>
-      {:else}
-        <Badge tone="neutral">will be created on save</Badge>
-      {/if}
-      {#if isDirty}
-        <Badge tone="warning">unsaved changes</Badge>
-      {/if}
-    </Card>
-  {/if}
+      <div class="page__toolbar">
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Toggle sidebar"
+          onclick={() => (sidebarCollapsed = !sidebarCollapsed)}
+        >
+          {#snippet iconLeft()}<Sidebar size={16} />{/snippet}
+        </Button>
+        <Button variant="ghost" size="sm" aria-label="Open command palette" onclick={openCommandPalette}>
+          {#snippet iconLeft()}<CommandIcon size={16} />{/snippet}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Undo config change"
+          onclick={undoConfig}
+          disabled={!undoStack.length}
+        >
+          {#snippet iconLeft()}<Undo2 size={16} />{/snippet}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Redo config change"
+          onclick={redoConfig}
+          disabled={!redoStack.length}
+        >
+          {#snippet iconLeft()}<Redo2 size={16} />{/snippet}
+        </Button>
+        <Button variant="ghost" size="sm" aria-label="Toggle theme" onclick={() => theme.toggle()}>
+          {#snippet iconLeft()}
+            {#if theme.value === "dark"}
+              <Sun size={16} />
+            {:else}
+              <Moon size={16} />
+            {/if}
+          {/snippet}
+        </Button>
+        <Button variant="secondary" size="sm" onclick={() => refresh(activeTarget)} {loading}>
+          {#snippet iconLeft()}<RefreshCw size={14} />{/snippet}
+          Refresh
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          onclick={requestSave}
+          loading={saving}
+          disabled={!config || !isDirty || saving}
+        >
+          {#snippet iconLeft()}<Save size={14} />{/snippet}
+          Save{isDirty ? " *" : ""}
+        </Button>
+      </div>
+    </header>
 
-  {#if config}
-    <Card class="editor-card">
-      <div class="editor">
-        {#if activeTab === "settings"}
-          <SettingsEditor config={config} onChange={updateConfig} />
-        {:else if activeTab === "agents"}
-          <AgentsEditor config={config} onChange={updateConfig} />
-        {:else if activeTab === "providers"}
-          <ProvidersEditor config={config} onChange={updateConfig} />
-        {:else if activeTab === "mcp"}
-          <McpEditor config={config} onChange={updateConfig} />
-        {:else if activeTab === "permissions"}
-          <PermissionsEditor config={config} onChange={updateConfig} />
-        {:else if activeTab === "commands"}
-          <CommandsEditor config={config} onChange={updateConfig} />
-        {:else if activeTab === "plugins"}
-          <PluginsEditor config={config} onChange={updateConfig} />
+    {#if error}
+      <Card title="Error" tone="danger">
+        <pre class="errbox">{error}</pre>
+      </Card>
+    {/if}
+
+    {#if validationIssues.length}
+      <Card title="Validation errors" tone="danger">
+        <ul class="validation-list">
+          {#each validationIssues as issue, i (`${issue.path}-${i}`)}
+            <li><code>{issue.path}</code> {issue.message}</li>
+          {/each}
+        </ul>
+      </Card>
+    {/if}
+
+    {#if paths}
+      <Card title="Config path" description="Editing {activeTarget} config.">
+        <div class="scope-toggle" aria-label="Config scope">
+          <button class:active={activeTarget === "global"} type="button" onclick={() => changeTarget("global")}
+            >Global</button
+          >
+          <button class:active={activeTarget === "project"} type="button" onclick={() => changeTarget("project")}
+            >Project</button
+          >
+        </div>
+        <code>{activePath ?? "(unknown path)"}</code>
+        {#if activeExists}
+          <Badge tone="success">exists</Badge>
+        {:else}
+          <Badge tone="neutral">will be created on save</Badge>
         {/if}
-      </div>
-    </Card>
-  {:else if !loading}
-    <Card title="No config">
-      <p class="muted">No config found at <code>{activePath}</code>. Click Refresh to check again.</p>
-    </Card>
-  {/if}
+        {#if isDirty}
+          <Badge tone="warning">unsaved changes</Badge>
+        {/if}
+      </Card>
+    {/if}
 
-  {#if showSaveConfirm && savedConfig && config}
-    <div class="modal-backdrop" role="presentation">
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="save-confirm-title">
-        <header class="modal__header">
-          <div>
-            <h2 id="save-confirm-title">Confirm save</h2>
-            <p>Review changes before writing <code>{activePath}</code>.</p>
-          </div>
-          <Button variant="ghost" size="sm" aria-label="Close" onclick={() => showSaveConfirm = false} disabled={saving}>
-            <X size={14} />
-          </Button>
-        </header>
-
-        <div class="modal__diff">
-          <DiffViewer before={savedConfig} after={config} />
-        </div>
-
-        <footer class="modal__footer">
-          <Button variant="secondary" onclick={() => showSaveConfirm = false} disabled={saving}>Cancel</Button>
-          <Button variant="primary" onclick={confirmSave} loading={saving}>Save changes</Button>
-        </footer>
-      </div>
-    </div>
-  {/if}
-
-  {#if showCommandPalette}
-    <div class="modal-backdrop" role="presentation">
-      <div class="command-palette" role="dialog" aria-modal="true" aria-labelledby="command-palette-title">
-        <header class="command-palette__header">
-          <CommandIcon size={16} />
-          <label id="command-palette-title" for="command-search">Command palette</label>
-          <input
-            id="command-search"
-            bind:this={commandInput}
-            bind:value={commandQuery}
-            placeholder="Search actions and sections"
-            onkeydown={(event) => {
-              if (event.key === "Enter" && shownPaletteActions[0]) void runPaletteAction(shownPaletteActions[0]);
-            }}
-          />
-        </header>
-        <div class="command-palette__list">
-          {#if shownPaletteActions.length}
-            {#each shownPaletteActions as action (action.id)}
-              <button type="button" disabled={action.disabled} onclick={() => runPaletteAction(action)}>
-                <span>
-                  <strong>{action.label}</strong>
-                  <small>{action.description}</small>
-                </span>
-                {#if action.shortcut}<kbd>{action.shortcut}</kbd>{/if}
-              </button>
-            {/each}
-          {:else}
-            <p>No matching command.</p>
+    {#if config}
+      <Card class="editor-card">
+        <div class="editor">
+          {#if activeTab === "settings"}
+            <SettingsEditor {config} onChange={updateConfig} />
+          {:else if activeTab === "agents"}
+            <AgentsEditor {config} onChange={updateConfig} />
+          {:else if activeTab === "providers"}
+            <ProvidersEditor {config} onChange={updateConfig} />
+          {:else if activeTab === "mcp"}
+            <McpEditor {config} onChange={updateConfig} />
+          {:else if activeTab === "permissions"}
+            <PermissionsEditor {config} onChange={updateConfig} />
+          {:else if activeTab === "commands"}
+            <CommandsEditor {config} onChange={updateConfig} />
+          {:else if activeTab === "plugins"}
+            <PluginsEditor {config} onChange={updateConfig} />
           {/if}
         </div>
+      </Card>
+    {:else if !loading}
+      <Card title="No config">
+        <p class="muted">No config found at <code>{activePath}</code>. Click Refresh to check again.</p>
+      </Card>
+    {/if}
+
+    <Modal
+      open={showSaveConfirm && !!savedConfig && !!config}
+      title="Confirm save"
+      description="Review changes before writing {activePath ?? 'opencode.json'}."
+      size="lg"
+      onClose={() => {
+        if (!saving) showSaveConfirm = false;
+      }}
+    >
+      {#if savedConfig && config}
+        <DiffViewer before={savedConfig} after={config} emptyLabel="Nothing to save." />
+      {/if}
+
+      {#snippet actions()}
+        <Button variant="secondary" onclick={() => (showSaveConfirm = false)} disabled={saving}>Cancel</Button>
+        <Button variant="primary" onclick={confirmSave} loading={saving} disabled={!isDirty}>
+          {#snippet iconLeft()}<Save size={14} />{/snippet}
+          Save changes
+        </Button>
+      {/snippet}
+    </Modal>
+
+    {#if showCommandPalette}
+      <div class="modal-backdrop" role="presentation">
+        <div class="command-palette" role="dialog" aria-modal="true" aria-labelledby="command-palette-title">
+          <header class="command-palette__header">
+            <CommandIcon size={16} />
+            <label id="command-palette-title" for="command-search">Command palette</label>
+            <input
+              id="command-search"
+              bind:this={commandInput}
+              bind:value={commandQuery}
+              placeholder="Search actions and sections"
+              onkeydown={(event) => {
+                if (event.key === "Enter" && shownPaletteActions[0]) void runPaletteAction(shownPaletteActions[0]);
+              }}
+            />
+          </header>
+          <div class="command-palette__list">
+            {#if shownPaletteActions.length}
+              {#each shownPaletteActions as action (action.id)}
+                <button type="button" disabled={action.disabled} onclick={() => runPaletteAction(action)}>
+                  <span>
+                    <strong>{action.label}</strong>
+                    <small>{action.description}</small>
+                  </span>
+                  {#if action.shortcut}<kbd>{action.shortcut}</kbd>{/if}
+                </button>
+              {/each}
+            {:else}
+              <p>No matching command.</p>
+            {/if}
+          </div>
+        </div>
       </div>
-    </div>
-  {/if}
-  <footer class="statusbar">
-    <span>Scope: {activeTarget}</span>
-    <span>{activePath ?? "No path"}</span>
-    <span>OpenCode config {activeExists ? "found" : "missing"}</span>
-    <span class:dirty={isDirty}>{isDirty ? "Unsaved changes" : "Saved"}</span>
-    <span>Undo {undoStack.length} / Redo {redoStack.length}</span>
-    <span>Loom v{version}</span>
-  </footer>
+    {/if}
+    <footer class="statusbar">
+      <span>Scope: {activeTarget}</span>
+      <span>{activePath ?? "No path"}</span>
+      <span>OpenCode config {activeExists ? "found" : "missing"}</span>
+      <span class:dirty={isDirty}>{isDirty ? "Unsaved changes" : "Saved"}</span>
+      <span>Undo {undoStack.length} / Redo {redoStack.length}</span>
+      <span>Loom v{version}</span>
+    </footer>
   </section>
 </main>
 
@@ -544,6 +534,17 @@
     font-size: var(--text-2xl);
     font-weight: 600;
     line-height: var(--leading-tight);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .page__dirty {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    display: inline-block;
   }
 
   .page__version {
@@ -648,49 +649,6 @@
     place-items: center;
     padding: var(--space-5);
     background: color-mix(in oklab, black 62%, transparent);
-  }
-
-  .modal {
-    width: min(900px, 100%);
-    max-height: min(760px, 90vh);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
-    padding: var(--space-5);
-    background: var(--bg-0);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-lg);
-  }
-
-  .modal__header,
-  .modal__footer {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--space-3);
-  }
-
-  .modal__header h2 {
-    margin: 0;
-    font-size: var(--text-xl);
-    line-height: var(--leading-tight);
-  }
-
-  .modal__header p {
-    margin: var(--space-1) 0 0;
-    color: var(--text-secondary);
-    font-size: var(--text-sm);
-  }
-
-  .modal__diff {
-    min-height: 0;
-    overflow: auto;
-  }
-
-  .modal__footer {
-    align-items: center;
-    justify-content: flex-end;
   }
 
   .command-palette {

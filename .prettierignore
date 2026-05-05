@@ -1,0 +1,9 @@
+node_modules
+.svelte-kit
+build
+dist
+src-tauri/target
+src-tauri/gen
+pnpm-lock.yaml
+src/lib/schema/opencode.ts
+src/lib/schema/opencode.schema.json

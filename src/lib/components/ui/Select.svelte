@@ -26,14 +26,7 @@
 </script>
 
 <div class="sel {className}" class:is-invalid={invalid} class:is-disabled={disabled}>
-  <select
-    {id}
-    bind:value
-    {disabled}
-    aria-invalid={invalid || undefined}
-    class="sel__input"
-    {...rest}
-  >
+  <select {id} bind:value {disabled} aria-invalid={invalid || undefined} class="sel__input" {...rest}>
     {#if placeholder}
       <option value="" disabled selected={value === null || value === undefined}>
         {placeholder}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Badge, Button, NumberInput, Select, Textarea, TextInput, Toggle } from "$lib/components/ui";
   import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import type { OpenCodeConfig } from "$lib/schema/opencode";
 
   type Props = {
@@ -31,14 +32,14 @@
   );
 
   const agentNames = $derived(agents.map((agent) => agent.name));
-  let expanded = $state<Set<string>>(new Set());
+  const expanded = new SvelteSet<string>();
   let newAgentName = $state("");
   let newAgentMode = $state<"" | "primary" | "subagent" | "all">("");
 
   function commit(nextAgents: Record<string, AgentEntry>, nextDefaultAgent = config.default_agent) {
     onChange({
       ...config,
-      agent: Object.keys(nextAgents).length ? nextAgents as OpenCodeConfig["agent"] : undefined,
+      agent: Object.keys(nextAgents).length ? (nextAgents as OpenCodeConfig["agent"]) : undefined,
       default_agent: nextDefaultAgent || undefined,
     });
   }
@@ -61,7 +62,7 @@
       ...((config.agent as Record<string, AgentEntry> | undefined) ?? {}),
       [name]: sanitize({ mode: newAgentMode || undefined }),
     });
-    expanded = new Set([...expanded, name]);
+    expanded.add(name);
     newAgentName = "";
     newAgentMode = "";
   }
@@ -70,7 +71,7 @@
     const { [name]: _removed, ...nextAgents } = (config.agent as Record<string, AgentEntry> | undefined) ?? {};
     const nextDefault = config.default_agent === name ? undefined : config.default_agent;
     commit(nextAgents, nextDefault);
-    expanded = new Set([...expanded].filter((key) => key !== name));
+    expanded.delete(name);
   }
 
   function updateAgent(name: string, patch: Partial<AgentEntry>) {
@@ -82,10 +83,8 @@
   }
 
   function toggle(name: string) {
-    const next = new Set(expanded);
-    if (next.has(name)) next.delete(name);
-    else next.add(name);
-    expanded = next;
+    if (expanded.has(name)) expanded.delete(name);
+    else expanded.add(name);
   }
 </script>
 
@@ -97,14 +96,23 @@
       value={config.default_agent ?? ""}
       placeholder="No default agent"
       options={agentNames.map((name) => ({ value: name, label: name }))}
-      onchange={(event) => commit((config.agent as Record<string, AgentEntry> | undefined) ?? {}, (event.currentTarget as HTMLSelectElement).value)}
+      onchange={(event) =>
+        commit(
+          (config.agent as Record<string, AgentEntry> | undefined) ?? {},
+          (event.currentTarget as HTMLSelectElement).value,
+        )}
     />
   </div>
 
   <div class="agents__list">
     {#each agents as agent (agent.name)}
       <div class="agent">
-        <button type="button" class="agent__header" aria-expanded={expanded.has(agent.name)} onclick={() => toggle(agent.name)}>
+        <button
+          type="button"
+          class="agent__header"
+          aria-expanded={expanded.has(agent.name)}
+          onclick={() => toggle(agent.name)}
+        >
           <span class="agent__toggle" aria-hidden="true">
             {#if expanded.has(agent.name)}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
           </span>
@@ -125,11 +133,23 @@
             <div class="grid">
               <div class="field">
                 <label for={`${agent.name}-model`}>Model</label>
-                <TextInput id={`${agent.name}-model`} value={agent.entry.model ?? ""} oninput={(event) => updateAgent(agent.name, { model: (event.currentTarget as HTMLInputElement).value })} placeholder="anthropic/claude-sonnet-4-5" />
+                <TextInput
+                  id={`${agent.name}-model`}
+                  value={agent.entry.model ?? ""}
+                  oninput={(event) =>
+                    updateAgent(agent.name, { model: (event.currentTarget as HTMLInputElement).value })}
+                  placeholder="anthropic/claude-sonnet-4-5"
+                />
               </div>
               <div class="field">
                 <label for={`${agent.name}-variant`}>Variant</label>
-                <TextInput id={`${agent.name}-variant`} value={agent.entry.variant ?? ""} oninput={(event) => updateAgent(agent.name, { variant: (event.currentTarget as HTMLInputElement).value })} placeholder="thinking" />
+                <TextInput
+                  id={`${agent.name}-variant`}
+                  value={agent.entry.variant ?? ""}
+                  oninput={(event) =>
+                    updateAgent(agent.name, { variant: (event.currentTarget as HTMLInputElement).value })}
+                  placeholder="thinking"
+                />
               </div>
               <div class="field">
                 <label for={`${agent.name}-mode`}>Mode</label>
@@ -137,39 +157,83 @@
                   id={`${agent.name}-mode`}
                   value={agent.entry.mode ?? ""}
                   placeholder="Unset"
-                  options={[{ value: "primary", label: "primary" }, { value: "subagent", label: "subagent" }, { value: "all", label: "all" }]}
-                  onchange={(event) => updateAgent(agent.name, { mode: (event.currentTarget as HTMLSelectElement).value as AgentEntry["mode"] })}
+                  options={[
+                    { value: "primary", label: "primary" },
+                    { value: "subagent", label: "subagent" },
+                    { value: "all", label: "all" },
+                  ]}
+                  onchange={(event) =>
+                    updateAgent(agent.name, {
+                      mode: (event.currentTarget as HTMLSelectElement).value as AgentEntry["mode"],
+                    })}
                 />
               </div>
               <div class="field">
                 <label for={`${agent.name}-color`}>Color</label>
-                <TextInput id={`${agent.name}-color`} value={agent.entry.color ?? ""} oninput={(event) => updateAgent(agent.name, { color: (event.currentTarget as HTMLInputElement).value })} placeholder="blue or #4f46e5" />
+                <TextInput
+                  id={`${agent.name}-color`}
+                  value={agent.entry.color ?? ""}
+                  oninput={(event) =>
+                    updateAgent(agent.name, { color: (event.currentTarget as HTMLInputElement).value })}
+                  placeholder="blue or #4f46e5"
+                />
               </div>
               <div class="field">
                 <label for={`${agent.name}-steps`}>Steps</label>
-                <NumberInput id={`${agent.name}-steps`} value={agent.entry.steps ?? null} min={1} onValueChange={(value) => updateAgent(agent.name, { steps: value ?? undefined })} />
+                <NumberInput
+                  id={`${agent.name}-steps`}
+                  value={agent.entry.steps ?? null}
+                  min={1}
+                  onValueChange={(value) => updateAgent(agent.name, { steps: value ?? undefined })}
+                />
               </div>
               <div class="field">
                 <label for={`${agent.name}-temperature`}>Temperature</label>
-                <NumberInput id={`${agent.name}-temperature`} value={agent.entry.temperature ?? null} min={0} max={2} step={0.1} onValueChange={(value) => updateAgent(agent.name, { temperature: value ?? undefined })} />
+                <NumberInput
+                  id={`${agent.name}-temperature`}
+                  value={agent.entry.temperature ?? null}
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  onValueChange={(value) => updateAgent(agent.name, { temperature: value ?? undefined })}
+                />
               </div>
               <div class="field field--inline">
                 <span class="field__label">Disabled</span>
-                <Toggle checked={agent.entry.disable ?? false} onCheckedChange={(checked) => updateAgent(agent.name, { disable: checked })} />
+                <Toggle
+                  checked={agent.entry.disable ?? false}
+                  onCheckedChange={(checked) => updateAgent(agent.name, { disable: checked })}
+                />
               </div>
               <div class="field field--inline">
                 <span class="field__label">Hidden</span>
-                <Toggle checked={agent.entry.hidden ?? false} onCheckedChange={(checked) => updateAgent(agent.name, { hidden: checked })} />
+                <Toggle
+                  checked={agent.entry.hidden ?? false}
+                  onCheckedChange={(checked) => updateAgent(agent.name, { hidden: checked })}
+                />
               </div>
             </div>
 
             <div class="field">
               <label for={`${agent.name}-description`}>Description</label>
-              <TextInput id={`${agent.name}-description`} value={agent.entry.description ?? ""} oninput={(event) => updateAgent(agent.name, { description: (event.currentTarget as HTMLInputElement).value })} />
+              <TextInput
+                id={`${agent.name}-description`}
+                value={agent.entry.description ?? ""}
+                oninput={(event) =>
+                  updateAgent(agent.name, { description: (event.currentTarget as HTMLInputElement).value })}
+              />
             </div>
             <div class="field">
               <label for={`${agent.name}-prompt`}>Prompt</label>
-              <Textarea id={`${agent.name}-prompt`} value={agent.entry.prompt ?? ""} mono rows={8} oninput={(event) => updateAgent(agent.name, { prompt: (event.currentTarget as HTMLTextAreaElement).value })} placeholder="Agent system prompt" />
+              <Textarea
+                id={`${agent.name}-prompt`}
+                value={agent.entry.prompt ?? ""}
+                mono
+                rows={8}
+                oninput={(event) =>
+                  updateAgent(agent.name, { prompt: (event.currentTarget as HTMLTextAreaElement).value })}
+                placeholder="Agent system prompt"
+              />
             </div>
           </div>
         {/if}
@@ -178,8 +242,20 @@
   </div>
 
   <div class="add-agent">
-    <TextInput bind:value={newAgentName} placeholder="Agent name" onkeydown={(event) => event.key === "Enter" && addAgent()} />
-    <Select bind:value={newAgentMode} placeholder="Mode" options={[{ value: "primary", label: "primary" }, { value: "subagent", label: "subagent" }, { value: "all", label: "all" }]} />
+    <TextInput
+      bind:value={newAgentName}
+      placeholder="Agent name"
+      onkeydown={(event) => event.key === "Enter" && addAgent()}
+    />
+    <Select
+      bind:value={newAgentMode}
+      placeholder="Mode"
+      options={[
+        { value: "primary", label: "primary" },
+        { value: "subagent", label: "subagent" },
+        { value: "all", label: "all" },
+      ]}
+    />
     <Button variant="secondary" size="sm" onclick={addAgent}><Plus size={14} />Add agent</Button>
   </div>
 </div>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Badge, Button, TextInput } from "$lib/components/ui";
   import { ChevronDown, ChevronRight, Plus, Trash2, X } from "lucide-svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import type { OpenCodeConfig } from "$lib/schema/opencode";
 
   type Props = {
@@ -39,8 +40,8 @@
       : [],
   );
 
-  let expandedProviders = $state<Set<string>>(new Set());
-  let expandedModels = $state<Set<string>>(new Set());
+  const expandedProviders = new SvelteSet<string>();
+  const expandedModels = new SvelteSet<string>();
   let newProviderName = $state("");
   let newProviderNpm = $state("");
   let newProviderBaseUrl = $state("");
@@ -67,7 +68,7 @@
     const provider = providerRecord(entries);
     onChange({
       ...config,
-      provider: Object.keys(provider).length ? provider as OpenCodeConfig["provider"] : undefined,
+      provider: Object.keys(provider).length ? (provider as OpenCodeConfig["provider"]) : undefined,
     });
   }
 
@@ -87,7 +88,7 @@
     }
 
     commit([...providers, entry]);
-    expandedProviders = new Set([...expandedProviders, name]);
+    expandedProviders.add(name);
     newProviderName = "";
     newProviderNpm = "";
     newProviderBaseUrl = "";
@@ -96,8 +97,10 @@
 
   function removeProvider(name: string) {
     commit(providers.filter((provider) => provider.name !== name));
-    expandedProviders = new Set([...expandedProviders].filter((key) => key !== name));
-    expandedModels = new Set([...expandedModels].filter((key) => !key.startsWith(`${name}:`)));
+    expandedProviders.delete(name);
+    for (const key of expandedModels) {
+      if (key.startsWith(`${name}:`)) expandedModels.delete(key);
+    }
   }
 
   function updateProviderField(name: string, field: string, value: string) {
@@ -129,7 +132,7 @@
       }),
     );
 
-    expandedModels = new Set([...expandedModels, `${providerName}:${key}`]);
+    expandedModels.add(`${providerName}:${key}`);
     newModelName = "";
     newModelDisplayName = "";
     newModelId = "";
@@ -143,7 +146,7 @@
         return { ...provider, models: Object.keys(models).length ? models : undefined };
       }),
     );
-    expandedModels = new Set([...expandedModels].filter((key) => key !== `${providerName}:${modelName}`));
+    expandedModels.delete(`${providerName}:${modelName}`);
   }
 
   function updateModelField(providerName: string, modelName: string, field: string, value: string) {
@@ -159,18 +162,14 @@
   }
 
   function toggleProvider(name: string) {
-    const next = new Set(expandedProviders);
-    if (next.has(name)) next.delete(name);
-    else next.add(name);
-    expandedProviders = next;
+    if (expandedProviders.has(name)) expandedProviders.delete(name);
+    else expandedProviders.add(name);
   }
 
   function toggleModel(providerName: string, modelName: string) {
     const key = `${providerName}:${modelName}`;
-    const next = new Set(expandedModels);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    expandedModels = next;
+    if (expandedModels.has(key)) expandedModels.delete(key);
+    else expandedModels.add(key);
   }
 </script>
 
@@ -215,7 +214,8 @@
                 <TextInput
                   id={`${provider.name}-npm`}
                   value={provider.npm ?? ""}
-                  oninput={(event) => updateProviderField(provider.name, "npm", (event.currentTarget as HTMLInputElement).value)}
+                  oninput={(event) =>
+                    updateProviderField(provider.name, "npm", (event.currentTarget as HTMLInputElement).value)}
                   placeholder="@ai-sdk/openai-compatible"
                 />
               </div>
@@ -224,7 +224,8 @@
                 <TextInput
                   id={`${provider.name}-display`}
                   value={provider.displayName ?? ""}
-                  oninput={(event) => updateProviderField(provider.name, "displayName", (event.currentTarget as HTMLInputElement).value)}
+                  oninput={(event) =>
+                    updateProviderField(provider.name, "displayName", (event.currentTarget as HTMLInputElement).value)}
                   placeholder="LiteLLM"
                 />
               </div>
@@ -233,7 +234,8 @@
                 <TextInput
                   id={`${provider.name}-base-url`}
                   value={provider.options?.baseURL ?? ""}
-                  oninput={(event) => updateProviderField(provider.name, "baseURL", (event.currentTarget as HTMLInputElement).value)}
+                  oninput={(event) =>
+                    updateProviderField(provider.name, "baseURL", (event.currentTarget as HTMLInputElement).value)}
                   placeholder="https://api.example.com/v1"
                 />
               </div>
@@ -242,7 +244,8 @@
                 <TextInput
                   id={`${provider.name}-api-key`}
                   value={provider.options?.apiKey ?? ""}
-                  oninput={(event) => updateProviderField(provider.name, "apiKey", (event.currentTarget as HTMLInputElement).value)}
+                  oninput={(event) =>
+                    updateProviderField(provider.name, "apiKey", (event.currentTarget as HTMLInputElement).value)}
                   placeholder="sk-..."
                   type="password"
                 />
@@ -252,7 +255,7 @@
             <div class="models-section">
               <h4>Models</h4>
               {#if provider.models && Object.keys(provider.models).length > 0}
-                {#each Object.entries(provider.models) as [modelName, model]}
+                {#each Object.entries(provider.models) as [modelName, model] (modelName)}
                   <div class="model">
                     <button
                       type="button"
@@ -277,7 +280,13 @@
                           <TextInput
                             id={`${provider.name}-${modelName}-id`}
                             value={(model.id as string | undefined) ?? ""}
-                            oninput={(event) => updateModelField(provider.name, modelName, "id", (event.currentTarget as HTMLInputElement).value)}
+                            oninput={(event) =>
+                              updateModelField(
+                                provider.name,
+                                modelName,
+                                "id",
+                                (event.currentTarget as HTMLInputElement).value,
+                              )}
                             placeholder="gpt-4"
                           />
                         </div>
@@ -286,7 +295,13 @@
                           <TextInput
                             id={`${provider.name}-${modelName}-name`}
                             value={(model.name as string | undefined) ?? ""}
-                            oninput={(event) => updateModelField(provider.name, modelName, "name", (event.currentTarget as HTMLInputElement).value)}
+                            oninput={(event) =>
+                              updateModelField(
+                                provider.name,
+                                modelName,
+                                "name",
+                                (event.currentTarget as HTMLInputElement).value,
+                              )}
                             placeholder="GPT-4"
                           />
                         </div>

@@ -1,6 +1,6 @@
 [package]
 name = "loom-oc"
-version = "0.1.0"
+version = "0.2.0"
 description = "Loom — Visual config editor for OpenCode"
 authors = ["Loom contributors"]
 edition = "2021"

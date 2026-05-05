@@ -10,14 +10,7 @@
     class?: string;
   };
 
-  let {
-    title,
-    description,
-    actions,
-    children,
-    tone = "default",
-    class: className = "",
-  }: Props = $props();
+  let { title, description, actions, children, tone = "default", class: className = "" }: Props = $props();
 </script>
 
 <section class="card card--{tone} {className}">

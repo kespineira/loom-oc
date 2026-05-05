@@ -57,24 +57,10 @@
     class="num__input"
   />
   <div class="num__steppers">
-    <button
-      type="button"
-      class="num__stepper"
-      onclick={() => bump(-1)}
-      {disabled}
-      tabindex="-1"
-      aria-label="Decrement"
-    >
+    <button type="button" class="num__stepper" onclick={() => bump(-1)} {disabled} tabindex="-1" aria-label="Decrement">
       <Minus size={12} />
     </button>
-    <button
-      type="button"
-      class="num__stepper"
-      onclick={() => bump(1)}
-      {disabled}
-      tabindex="-1"
-      aria-label="Increment"
-    >
+    <button type="button" class="num__stepper" onclick={() => bump(1)} {disabled} tabindex="-1" aria-label="Increment">
       <Plus size={12} />
     </button>
   </div>

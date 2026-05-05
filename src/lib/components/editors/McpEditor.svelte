@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Badge, Button, TextInput, Toggle } from "$lib/components/ui";
   import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import type { OpenCodeConfig } from "$lib/schema/opencode";
 
   type Props = {
@@ -30,12 +31,10 @@
   let { config, onChange }: Props = $props();
 
   const servers: McpServer[] = $derived(
-    config.mcp
-      ? Object.entries(config.mcp).map(([name, entry]) => ({ name, entry: entry as McpEntry }))
-      : [],
+    config.mcp ? Object.entries(config.mcp).map(([name, entry]) => ({ name, entry: entry as McpEntry })) : [],
   );
 
-  let expandedServers = $state<Set<string>>(new Set());
+  const expandedServers = new SvelteSet<string>();
   let newServerName = $state("");
   let newServerType = $state<"remote" | "local">("remote");
   let newServerUrl = $state("");
@@ -45,7 +44,7 @@
   function commit(nextServers: McpServer[]) {
     const mcp: Record<string, unknown> = {};
     for (const server of nextServers) mcp[server.name] = server.entry;
-    onChange({ ...config, mcp: Object.keys(mcp).length ? mcp as OpenCodeConfig["mcp"] : undefined });
+    onChange({ ...config, mcp: Object.keys(mcp).length ? (mcp as OpenCodeConfig["mcp"]) : undefined });
   }
 
   function addServer() {
@@ -55,16 +54,20 @@
       return;
     }
 
-    const entry: McpEntry = newServerType === "remote"
-      ? { type: "remote", url: newServerUrl.trim(), enabled: newServerEnabled }
-      : {
-          type: "local",
-          command: newServerCommand.split(" ").map((part) => part.trim()).filter(Boolean),
-          enabled: newServerEnabled,
-        };
+    const entry: McpEntry =
+      newServerType === "remote"
+        ? { type: "remote", url: newServerUrl.trim(), enabled: newServerEnabled }
+        : {
+            type: "local",
+            command: newServerCommand
+              .split(" ")
+              .map((part) => part.trim())
+              .filter(Boolean),
+            enabled: newServerEnabled,
+          };
 
     commit([...servers, { name, entry }]);
-    expandedServers = new Set([...expandedServers, name]);
+    expandedServers.add(name);
     newServerName = "";
     newServerUrl = "";
     newServerCommand = "";
@@ -73,20 +76,16 @@
 
   function removeServer(name: string) {
     commit(servers.filter((server) => server.name !== name));
-    expandedServers = new Set([...expandedServers].filter((key) => key !== name));
+    expandedServers.delete(name);
   }
 
   function updateServer(name: string, update: (entry: McpEntry) => McpEntry) {
-    commit(
-      servers.map((server) => server.name === name ? { ...server, entry: update(server.entry) } : server),
-    );
+    commit(servers.map((server) => (server.name === name ? { ...server, entry: update(server.entry) } : server)));
   }
 
   function toggleServer(name: string) {
-    const next = new Set(expandedServers);
-    if (next.has(name)) next.delete(name);
-    else next.add(name);
-    expandedServers = next;
+    if (expandedServers.has(name)) expandedServers.delete(name);
+    else expandedServers.add(name);
   }
 
   function serverType(entry: McpEntry) {
@@ -132,7 +131,12 @@
                   <TextInput
                     id={`${server.name}-url`}
                     value={server.entry.url ?? ""}
-                    oninput={(event) => updateServer(server.name, (entry) => "type" in entry && entry.type === "remote" ? { ...entry, url: (event.currentTarget as HTMLInputElement).value } : entry)}
+                    oninput={(event) =>
+                      updateServer(server.name, (entry) =>
+                        "type" in entry && entry.type === "remote"
+                          ? { ...entry, url: (event.currentTarget as HTMLInputElement).value }
+                          : entry,
+                      )}
                     placeholder="https://mcp.example.com/mcp"
                   />
                 </div>
@@ -140,7 +144,8 @@
                   <span class="field__label">Enabled</span>
                   <Toggle
                     checked={server.entry.enabled ?? true}
-                    onCheckedChange={(checked) => updateServer(server.name, (entry) => ({ ...entry, enabled: checked }))}
+                    onCheckedChange={(checked) =>
+                      updateServer(server.name, (entry) => ({ ...entry, enabled: checked }))}
                   />
                 </div>
               </div>
@@ -151,7 +156,15 @@
                   <TextInput
                     id={`${server.name}-command`}
                     value={server.entry.command?.join(" ") ?? ""}
-                    oninput={(event) => updateServer(server.name, (entry) => "type" in entry && entry.type === "local" ? { ...entry, command: (event.currentTarget as HTMLInputElement).value.split(" ").filter(Boolean) } : entry)}
+                    oninput={(event) =>
+                      updateServer(server.name, (entry) =>
+                        "type" in entry && entry.type === "local"
+                          ? {
+                              ...entry,
+                              command: (event.currentTarget as HTMLInputElement).value.split(" ").filter(Boolean),
+                            }
+                          : entry,
+                      )}
                     placeholder="npx -y @modelcontextprotocol/server-filesystem"
                   />
                 </div>
@@ -159,7 +172,8 @@
                   <span class="field__label">Enabled</span>
                   <Toggle
                     checked={server.entry.enabled ?? true}
-                    onCheckedChange={(checked) => updateServer(server.name, (entry) => ({ ...entry, enabled: checked }))}
+                    onCheckedChange={(checked) =>
+                      updateServer(server.name, (entry) => ({ ...entry, enabled: checked }))}
                   />
                 </div>
               </div>
@@ -192,7 +206,7 @@
             name="serverType"
             value="remote"
             checked={newServerType === "remote"}
-            onchange={() => newServerType = "remote"}
+            onchange={() => (newServerType = "remote")}
           />
           Remote
         </label>
@@ -202,7 +216,7 @@
             name="serverType"
             value="local"
             checked={newServerType === "local"}
-            onchange={() => newServerType = "local"}
+            onchange={() => (newServerType = "local")}
           />
           Local
         </label>

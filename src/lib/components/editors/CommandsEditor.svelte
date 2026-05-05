@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Badge, Button, Select, Textarea, TextInput, Toggle } from "$lib/components/ui";
   import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import type { OpenCodeConfig } from "$lib/schema/opencode";
 
   type Props = {
@@ -24,10 +25,13 @@
       : [],
   );
   const agentOptions = $derived(
-    Object.keys((config.agent as Record<string, unknown> | undefined) ?? {}).map((name) => ({ value: name, label: name })),
+    Object.keys((config.agent as Record<string, unknown> | undefined) ?? {}).map((name) => ({
+      value: name,
+      label: name,
+    })),
   );
 
-  let expanded = $state<Set<string>>(new Set());
+  const expanded = new SvelteSet<string>();
   let newCommandName = $state("");
   let newCommandTemplate = $state("");
 
@@ -44,7 +48,7 @@
   function commit(nextCommands: Record<string, CommandEntry>) {
     onChange({
       ...config,
-      command: Object.keys(nextCommands).length ? nextCommands as OpenCodeConfig["command"] : undefined,
+      command: Object.keys(nextCommands).length ? (nextCommands as OpenCodeConfig["command"]) : undefined,
     });
   }
 
@@ -53,7 +57,7 @@
     const template = newCommandTemplate.trim();
     if (!name || !template || commands.some((command) => command.name === name)) return;
     commit({ ...((config.command as Record<string, CommandEntry> | undefined) ?? {}), [name]: { template } });
-    expanded = new Set([...expanded, name]);
+    expanded.add(name);
     newCommandName = "";
     newCommandTemplate = "";
   }
@@ -61,7 +65,7 @@
   function removeCommand(name: string) {
     const { [name]: _removed, ...next } = (config.command as Record<string, CommandEntry> | undefined) ?? {};
     commit(next);
-    expanded = new Set([...expanded].filter((key) => key !== name));
+    expanded.delete(name);
   }
 
   function updateCommand(name: string, patch: Partial<CommandEntry>) {
@@ -74,10 +78,8 @@
   }
 
   function toggle(name: string) {
-    const next = new Set(expanded);
-    if (next.has(name)) next.delete(name);
-    else next.add(name);
-    expanded = next;
+    if (expanded.has(name)) expanded.delete(name);
+    else expanded.add(name);
   }
 </script>
 
@@ -88,7 +90,12 @@
     <div class="commands__list">
       {#each commands as command (command.name)}
         <div class="command">
-          <button type="button" class="command__header" aria-expanded={expanded.has(command.name)} onclick={() => toggle(command.name)}>
+          <button
+            type="button"
+            class="command__header"
+            aria-expanded={expanded.has(command.name)}
+            onclick={() => toggle(command.name)}
+          >
             <span class="command__toggle" aria-hidden="true">
               {#if expanded.has(command.name)}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
             </span>
@@ -108,25 +115,53 @@
 
               <div class="field">
                 <label for={`${command.name}-template`}>Template</label>
-                <Textarea id={`${command.name}-template`} value={command.entry.template} mono rows={8} oninput={(event) => updateCommand(command.name, { template: (event.currentTarget as HTMLTextAreaElement).value })} />
+                <Textarea
+                  id={`${command.name}-template`}
+                  value={command.entry.template}
+                  mono
+                  rows={8}
+                  oninput={(event) =>
+                    updateCommand(command.name, { template: (event.currentTarget as HTMLTextAreaElement).value })}
+                />
               </div>
 
               <div class="grid">
                 <div class="field">
                   <label for={`${command.name}-description`}>Description</label>
-                  <TextInput id={`${command.name}-description`} value={command.entry.description ?? ""} oninput={(event) => updateCommand(command.name, { description: (event.currentTarget as HTMLInputElement).value })} />
+                  <TextInput
+                    id={`${command.name}-description`}
+                    value={command.entry.description ?? ""}
+                    oninput={(event) =>
+                      updateCommand(command.name, { description: (event.currentTarget as HTMLInputElement).value })}
+                  />
                 </div>
                 <div class="field">
                   <label for={`${command.name}-agent`}>Agent</label>
-                  <Select id={`${command.name}-agent`} value={command.entry.agent ?? ""} placeholder="No agent" options={agentOptions} onchange={(event) => updateCommand(command.name, { agent: (event.currentTarget as HTMLSelectElement).value })} />
+                  <Select
+                    id={`${command.name}-agent`}
+                    value={command.entry.agent ?? ""}
+                    placeholder="No agent"
+                    options={agentOptions}
+                    onchange={(event) =>
+                      updateCommand(command.name, { agent: (event.currentTarget as HTMLSelectElement).value })}
+                  />
                 </div>
                 <div class="field">
                   <label for={`${command.name}-model`}>Model override</label>
-                  <TextInput id={`${command.name}-model`} value={command.entry.model ?? ""} oninput={(event) => updateCommand(command.name, { model: (event.currentTarget as HTMLInputElement).value })} placeholder="provider/model" />
+                  <TextInput
+                    id={`${command.name}-model`}
+                    value={command.entry.model ?? ""}
+                    oninput={(event) =>
+                      updateCommand(command.name, { model: (event.currentTarget as HTMLInputElement).value })}
+                    placeholder="provider/model"
+                  />
                 </div>
                 <div class="field field--inline">
                   <span class="field__label">Run as subtask</span>
-                  <Toggle checked={command.entry.subtask ?? false} onCheckedChange={(checked) => updateCommand(command.name, { subtask: checked })} />
+                  <Toggle
+                    checked={command.entry.subtask ?? false}
+                    onCheckedChange={(checked) => updateCommand(command.name, { subtask: checked })}
+                  />
                 </div>
               </div>
             </div>

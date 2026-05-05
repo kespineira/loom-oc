@@ -1,3 +1,5 @@
+import { SvelteMap } from "svelte/reactivity";
+
 export type ToastTone = "success" | "warning" | "danger" | "info";
 
 export type Toast = {
@@ -14,7 +16,7 @@ const MAX_VISIBLE = 3;
 function createToasts() {
   let items = $state<Toast[]>([]);
   let nextId = 0;
-  const timers = new Map<number, ReturnType<typeof setTimeout>>();
+  const timers = new SvelteMap<number, ReturnType<typeof setTimeout>>();
 
   function dismiss(id: number) {
     items = items.filter((t) => t.id !== id);
@@ -58,12 +60,9 @@ function createToasts() {
     },
     push,
     dismiss,
-    success: (title: string, description?: string) =>
-      push({ tone: "success", title, description }),
-    warning: (title: string, description?: string) =>
-      push({ tone: "warning", title, description }),
-    danger: (title: string, description?: string) =>
-      push({ tone: "danger", title, description }),
+    success: (title: string, description?: string) => push({ tone: "success", title, description }),
+    warning: (title: string, description?: string) => push({ tone: "warning", title, description }),
+    danger: (title: string, description?: string) => push({ tone: "danger", title, description }),
     info: (title: string, description?: string) => push({ tone: "info", title, description }),
   };
 }

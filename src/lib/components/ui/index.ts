@@ -5,6 +5,7 @@ export { default as CodeInput } from "./CodeInput.svelte";
 export { default as Combobox } from "./Combobox.svelte";
 export { default as DiffViewer } from "./DiffViewer.svelte";
 export { default as FormField } from "./FormField.svelte";
+export { default as Modal } from "./Modal.svelte";
 export { default as NumberInput } from "./NumberInput.svelte";
 export { default as PathInput } from "./PathInput.svelte";
 export { default as PermissionMatrix } from "./PermissionMatrix.svelte";

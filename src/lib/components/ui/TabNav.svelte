@@ -17,7 +17,7 @@
 </script>
 
 <div class="tabs" role="tablist" aria-label="Config sections">
-  {#each tabs as tab}
+  {#each tabs as tab (tab.id)}
     <button
       role="tab"
       aria-selected={active === tab.id}
@@ -47,7 +47,9 @@
     color: var(--text-tertiary);
     cursor: pointer;
     border-bottom: 2px solid transparent;
-    transition: color 150ms, border-color 150ms;
+    transition:
+      color 150ms,
+      border-color 150ms;
     font-family: inherit;
   }
 

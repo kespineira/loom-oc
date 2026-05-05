@@ -37,7 +37,7 @@
   </div>
 
   <div class="sidebar__sections">
-    {#each sections as section}
+    {#each sections as section (section.id)}
       <button
         type="button"
         class:active={active === section.id}
