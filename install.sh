@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # Loom — Installer for macOS
-# Usage: curl -fsSL https://raw.githubusercontent.com/kevin-espineira/loom-oc/main/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/kespineira/loom-oc/main/install.sh | bash
 
-REPO="kevin-espineira/loom-oc"
+REPO="kespineira/loom-oc"
 APP_NAME="Loom"
 INSTALL_DIR="/Applications"
 
