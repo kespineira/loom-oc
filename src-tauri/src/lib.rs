@@ -1,12 +1,15 @@
 mod config;
 mod paths;
+mod projects;
 
 use std::path::PathBuf;
 
 use crate::config::{ConfigError, ReadResult, WriteResult};
 use crate::paths::{ConfigPaths, ConfigTarget};
+use crate::projects::{ManagedProject, ProjectsError};
 
 use serde_json::Value;
+use tauri::AppHandle;
 
 #[tauri::command]
 fn config_paths(cwd: Option<PathBuf>) -> ConfigPaths {
@@ -14,18 +17,24 @@ fn config_paths(cwd: Option<PathBuf>) -> ConfigPaths {
 }
 
 #[tauri::command]
-fn read_config(target: ConfigTarget, cwd: Option<PathBuf>) -> Result<ReadResult, ConfigError> {
+fn read_config(
+    app: AppHandle,
+    target: ConfigTarget,
+    cwd: Option<PathBuf>,
+) -> Result<ReadResult, ConfigError> {
     let path = paths::target_config_path(target, cwd).ok_or(ConfigError::PathResolutionFailed {
         target: match target {
             ConfigTarget::Global => "global",
             ConfigTarget::Project => "project",
         },
     })?;
-    config::read(path)
+    let project_roots = projects::allowed_roots(&app);
+    config::read(path, &project_roots)
 }
 
 #[tauri::command]
 fn write_config(
+    app: AppHandle,
     target: ConfigTarget,
     cwd: Option<PathBuf>,
     value: Value,
@@ -37,7 +46,28 @@ fn write_config(
             ConfigTarget::Project => "project",
         },
     })?;
-    config::write(path, &value, expected_revision)
+    let project_roots = projects::allowed_roots(&app);
+    config::write(path, &value, expected_revision, &project_roots)
+}
+
+#[tauri::command]
+fn list_projects(app: AppHandle) -> Result<Vec<ManagedProject>, ProjectsError> {
+    projects::load(&app)
+}
+
+#[tauri::command]
+fn add_project(app: AppHandle, path: PathBuf) -> Result<ManagedProject, ProjectsError> {
+    projects::add(&app, path)
+}
+
+#[tauri::command]
+fn remove_project(app: AppHandle, path: PathBuf) -> Result<(), ProjectsError> {
+    projects::remove(&app, &path)
+}
+
+#[tauri::command]
+fn touch_project(app: AppHandle, path: PathBuf) -> Result<(), ProjectsError> {
+    projects::touch(&app, &path)
 }
 
 #[tauri::command]
@@ -54,6 +84,10 @@ pub fn run() {
             config_paths,
             read_config,
             write_config,
+            list_projects,
+            add_project,
+            remove_project,
+            touch_project,
             app_version
         ])
         .run(tauri::generate_context!())

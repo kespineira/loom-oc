@@ -1,13 +1,33 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { RefreshCw, Sun, Moon, Save, Sidebar, Undo2, Redo2, Command as CommandIcon } from "lucide-svelte";
+  import {
+    RefreshCw,
+    Sun,
+    Moon,
+    Save,
+    Sidebar,
+    Undo2,
+    Redo2,
+    Command as CommandIcon,
+    ChevronDown,
+    FolderPlus,
+    Globe,
+    Folder,
+    X,
+  } from "lucide-svelte";
   import {
     appVersion,
     configPaths,
     readConfig,
     writeConfig,
+    listProjects,
+    addProject,
+    removeProject,
+    touchProject,
+    pickProjectDir,
     type ConfigPaths,
     type ConfigTarget,
+    type ManagedProject,
   } from "$lib/tauri/commands";
   import { Badge, Button, Card, DiffViewer, Modal, SidebarNav, Toast } from "$lib/components/ui";
   import { theme } from "$lib/stores/theme.svelte";
@@ -40,6 +60,10 @@
   let showCommandPalette = $state(false);
   let commandQuery = $state("");
   let commandInput = $state<HTMLInputElement | null>(null);
+  let projects = $state<ManagedProject[]>([]);
+  let activeProject = $state<ManagedProject | null>(null);
+  let scopeMenuOpen = $state(false);
+  const ACTIVE_PROJECT_KEY = "loom:active-project";
 
   type PaletteAction = {
     id: string;
@@ -54,8 +78,10 @@
     config !== null && savedConfig !== null && stringifyConfig(config) !== stringifyConfig(savedConfig),
   );
 
+  const effectiveCwd = $derived<string | undefined>(activeProject?.path ?? undefined);
   const activePath = $derived(activeTarget === "global" ? paths?.global : paths?.project);
   const activeExists = $derived(activeTarget === "global" ? paths?.global_exists : paths?.project_exists);
+  const activeScopeLabel = $derived(activeProject ? activeProject.name : "Global");
   const paletteActions = $derived<PaletteAction[]>([
     {
       id: "save",
@@ -74,12 +100,26 @@
       run: () => refresh(activeTarget),
     },
     {
-      id: "scope",
-      label: `Switch to ${activeTarget === "global" ? "project" : "global"} config`,
-      description: isDirty ? "Save or refresh before switching scope" : "Change the active config scope",
-      disabled: isDirty,
-      run: () => changeTarget(activeTarget === "global" ? "project" : "global"),
+      id: "scope-global",
+      label: "Switch to global config",
+      description: activeTarget === "global" ? "Already on global" : "Change the active scope to global",
+      disabled: activeTarget === "global" || isDirty,
+      run: () => selectScope({ kind: "global" }),
     },
+    {
+      id: "scope-add-project",
+      label: "Add project…",
+      description: "Pick a directory and start managing its opencode.json",
+      disabled: false,
+      run: addNewProject,
+    },
+    ...projects.map<PaletteAction>((project) => ({
+      id: `scope-project-${project.path}`,
+      label: `Open project: ${project.name}`,
+      description: project.exists ? project.path : `Missing — ${project.path}`,
+      disabled: isDirty || activeProject?.path === project.path,
+      run: () => selectScope({ kind: "project", project }),
+    })),
     {
       id: "sidebar",
       label: "Toggle sidebar",
@@ -150,8 +190,8 @@
     error = null;
     try {
       version = await appVersion();
-      paths = await configPaths();
-      const read = await readConfig(target);
+      paths = await configPaths(effectiveCwd);
+      const read = await readConfig(target, effectiveCwd);
       const nextConfig = read.value ?? { $schema: "https://opencode.ai/config.json" };
       config = cloneConfig(nextConfig);
       savedConfig = cloneConfig(nextConfig);
@@ -168,14 +208,88 @@
     }
   }
 
-  async function changeTarget(target: ConfigTarget) {
-    if (target === activeTarget) return;
-    if (isDirty) {
-      toasts.warning("Unsaved changes", "Save or refresh before switching config scope.");
+  type Scope = { kind: "global" } | { kind: "project"; project: ManagedProject };
+
+  async function selectScope(scope: Scope) {
+    const switchingToGlobal = scope.kind === "global" && activeTarget === "global";
+    const switchingToSameProject = scope.kind === "project" && activeProject?.path === scope.project.path;
+    if (switchingToGlobal || switchingToSameProject) {
+      scopeMenuOpen = false;
       return;
     }
-    activeTarget = target;
-    await refresh(target);
+    if (isDirty) {
+      toasts.warning("Unsaved changes", "Save or refresh before switching scope.");
+      return;
+    }
+    if (scope.kind === "global") {
+      activeProject = null;
+      activeTarget = "global";
+      persistActiveProject(null);
+    } else {
+      activeProject = scope.project;
+      activeTarget = "project";
+      persistActiveProject(scope.project.path);
+      try {
+        await touchProject(scope.project.path);
+        await loadProjects();
+      } catch {
+        // touch failures are non-fatal
+      }
+    }
+    scopeMenuOpen = false;
+    await refresh();
+  }
+
+  async function loadProjects() {
+    try {
+      projects = await listProjects();
+    } catch (e) {
+      toasts.danger("Couldn't load projects", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function addNewProject() {
+    try {
+      const dir = await pickProjectDir();
+      if (!dir) return;
+      const project = await addProject(dir);
+      await loadProjects();
+      await selectScope({ kind: "project", project });
+    } catch (e) {
+      toasts.danger("Couldn't add project", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function removeProjectFromList(project: ManagedProject) {
+    try {
+      await removeProject(project.path);
+      const wasActive = activeProject?.path === project.path;
+      await loadProjects();
+      if (wasActive) {
+        await selectScope({ kind: "global" });
+      }
+    } catch (e) {
+      toasts.danger("Couldn't remove project", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  function persistActiveProject(path: string | null) {
+    if (typeof window === "undefined") return;
+    if (path) localStorage.setItem(ACTIVE_PROJECT_KEY, path);
+    else localStorage.removeItem(ACTIVE_PROJECT_KEY);
+  }
+
+  function hydrateActiveProject() {
+    if (typeof window === "undefined") return;
+    const stored = localStorage.getItem(ACTIVE_PROJECT_KEY);
+    if (!stored) return;
+    const found = projects.find((p) => p.path === stored);
+    if (found) {
+      activeProject = found;
+      activeTarget = "project";
+    } else {
+      persistActiveProject(null);
+    }
   }
 
   function requestSave() {
@@ -201,7 +315,7 @@
     }
     saving = true;
     try {
-      const result = await writeConfig(activeTarget, config, revision);
+      const result = await writeConfig(activeTarget, config, revision, effectiveCwd);
       savedConfig = cloneConfig(config);
       revision = result.revision;
       paths = {
@@ -288,11 +402,16 @@
     if (event.key === "Escape") {
       showCommandPalette = false;
       showSaveConfirm = false;
+      scopeMenuOpen = false;
     }
   }
 
   onMount(() => {
-    refresh(activeTarget);
+    void (async () => {
+      await loadProjects();
+      hydrateActiveProject();
+      await refresh();
+    })();
     window.addEventListener("keydown", handleKeydown);
     return () => window.removeEventListener("keydown", handleKeydown);
   });
@@ -388,20 +507,85 @@
     {/if}
 
     {#if paths}
-      <Card title="Config path" description="Editing {activeTarget} config.">
-        <div class="scope-toggle" aria-label="Config scope">
-          <button class:active={activeTarget === "global"} type="button" onclick={() => changeTarget("global")}
-            >Global</button
+      <Card title="Config path" description="Editing {activeScopeLabel}.">
+        <div class="scope-picker">
+          <button
+            type="button"
+            class="scope-trigger"
+            aria-haspopup="menu"
+            aria-expanded={scopeMenuOpen}
+            onclick={() => (scopeMenuOpen = !scopeMenuOpen)}
           >
-          <button class:active={activeTarget === "project"} type="button" onclick={() => changeTarget("project")}
-            >Project</button
-          >
+            {#if activeProject}
+              <Folder size={14} />
+            {:else}
+              <Globe size={14} />
+            {/if}
+            <span class="scope-trigger__label">{activeScopeLabel}</span>
+            <ChevronDown size={14} />
+          </button>
+
+          {#if scopeMenuOpen}
+            <div class="scope-menu" role="menu">
+              <button
+                type="button"
+                class="scope-menu__item"
+                class:scope-menu__item--active={activeTarget === "global"}
+                onclick={() => selectScope({ kind: "global" })}
+                role="menuitem"
+              >
+                <Globe size={14} />
+                <span class="scope-menu__primary">Global</span>
+                <span class="scope-menu__path">{paths.global}</span>
+              </button>
+
+              {#if projects.length > 0}
+                <div class="scope-menu__divider" role="separator"></div>
+                {#each projects as project (project.path)}
+                  <div class="scope-menu__row" class:scope-menu__row--active={activeProject?.path === project.path}>
+                    <button
+                      type="button"
+                      class="scope-menu__item scope-menu__item--project"
+                      onclick={() => selectScope({ kind: "project", project })}
+                      role="menuitem"
+                    >
+                      <Folder size={14} />
+                      <span class="scope-menu__primary">{project.name}</span>
+                      <span class="scope-menu__path">{project.path}</span>
+                      {#if !project.exists}
+                        <Badge tone="warning">missing</Badge>
+                      {/if}
+                    </button>
+                    <button
+                      type="button"
+                      class="scope-menu__remove"
+                      aria-label="Remove project from list"
+                      title="Remove from list"
+                      onclick={() => removeProjectFromList(project)}
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                {/each}
+              {/if}
+
+              <div class="scope-menu__divider" role="separator"></div>
+              <button type="button" class="scope-menu__item" onclick={addNewProject} role="menuitem">
+                <FolderPlus size={14} />
+                <span class="scope-menu__primary">Add project…</span>
+              </button>
+            </div>
+          {/if}
         </div>
+
         <code>{activePath ?? "(unknown path)"}</code>
         {#if activeExists}
           <Badge tone="success">exists</Badge>
         {:else}
           <Badge tone="neutral">will be created on save</Badge>
+        {/if}
+        {#if activeProject && !activeProject.exists}
+          <Badge tone="warning">project folder missing</Badge>
         {/if}
         {#if isDirty}
           <Badge tone="warning">unsaved changes</Badge>
@@ -576,30 +760,146 @@
     border-radius: var(--radius-sm);
   }
 
-  .scope-toggle {
-    display: inline-flex;
-    gap: 2px;
-    padding: 2px;
-    background: var(--bg-2);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
+  .scope-picker {
+    position: relative;
+    display: inline-block;
   }
 
-  .scope-toggle button {
-    height: 24px;
-    padding: 0 var(--space-2);
-    background: transparent;
-    border: 0;
-    border-radius: var(--radius-sm);
-    color: var(--text-secondary);
+  .scope-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: 28px;
+    padding: 0 var(--space-3);
+    background: var(--bg-2);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
     cursor: pointer;
     font-family: var(--font-sans);
     font-size: var(--text-sm);
+    font-weight: 500;
   }
 
-  .scope-toggle button.active {
-    background: var(--accent);
-    color: var(--accent-text);
+  .scope-trigger:hover {
+    background: var(--bg-3);
+    border-color: var(--border-strong);
+  }
+
+  .scope-trigger__label {
+    color: var(--text-primary);
+  }
+
+  .scope-menu {
+    position: absolute;
+    top: calc(100% + var(--space-1));
+    left: 0;
+    z-index: 30;
+    min-width: 320px;
+    max-width: 480px;
+    padding: var(--space-1);
+    background: var(--bg-1);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    animation: scope-menu-in var(--duration-normal) var(--ease);
+  }
+
+  @keyframes scope-menu-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .scope-menu__row {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    border-radius: var(--radius-sm);
+  }
+
+  .scope-menu__row--active,
+  .scope-menu__item--active {
+    background: var(--bg-2);
+  }
+
+  .scope-menu__item {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    cursor: pointer;
+    font-family: var(--font-sans);
+    text-align: left;
+  }
+
+  .scope-menu__item:hover:not(:disabled) {
+    background: var(--bg-2);
+  }
+
+  .scope-menu__item:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  .scope-menu__primary {
+    font-size: var(--text-sm);
+    font-weight: 500;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .scope-menu__path {
+    grid-column: 2 / -1;
+    margin-top: 2px;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--text-tertiary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    direction: rtl;
+    text-align: left;
+  }
+
+  .scope-menu__divider {
+    height: 1px;
+    margin: var(--space-1) 0;
+    background: var(--border-subtle);
+  }
+
+  .scope-menu__remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-sm);
+    color: var(--text-tertiary);
+    cursor: pointer;
+  }
+
+  .scope-menu__remove:hover {
+    background: var(--danger-muted);
+    color: var(--danger);
   }
 
   .errbox {

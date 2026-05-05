@@ -112,62 +112,37 @@ fn not_allowed(path: &Path, reason: &'static str) -> ConfigError {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Test-only override. When set, `ensure_allowed` accepts paths whose parent
-    /// (after canonicalization) is one of these roots or a descendant of them.
-    /// This avoids polluting production code with cfg(test) branches at every
-    /// callsite while keeping the production allow-list logic exercised in real
-    /// integration paths.
-    static TEST_ALLOWED_ROOTS: std::cell::RefCell<Vec<PathBuf>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+/// Canonicalize a path that may not exist yet by walking up to the first
+/// existing ancestor, canonicalizing it, then re-attaching the missing tail.
+/// Falls back to the lexical path if no ancestor exists.
+fn canonicalize_with_missing_tail(path: &Path) -> PathBuf {
+    if let Ok(canonical) = fs::canonicalize(path) {
+        return canonical;
+    }
+    let mut existing_lex = path.to_path_buf();
+    while !existing_lex.exists() {
+        if !existing_lex.pop() {
+            return path.to_path_buf();
+        }
+    }
+    let canonical_existing = match fs::canonicalize(&existing_lex) {
+        Ok(c) => c,
+        Err(_) => return path.to_path_buf(),
+    };
+    match path.strip_prefix(&existing_lex) {
+        Ok(tail) => canonical_existing.join(tail),
+        Err(_) => path.to_path_buf(),
+    }
 }
 
-#[cfg(test)]
-fn test_allowed_roots() -> Vec<PathBuf> {
-    TEST_ALLOWED_ROOTS.with(|cell| cell.borrow().clone())
-}
-
-#[cfg(not(test))]
-fn test_allowed_roots() -> Vec<PathBuf> {
-    Vec::new()
-}
-
-/// Build the set of directories that are allowed to contain an `opencode.json`.
+/// Validates that `path` is a writeable `opencode.json` location.
 ///
-/// - Global scope: `$XDG_CONFIG_HOME/opencode/` (or `$HOME/.config/opencode/`).
-/// - Project scope: the current working directory and any of its ancestors,
-///   since the user may invoke Loom from a nested folder inside a project.
-fn production_allowed_roots() -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = Vec::new();
-
-    if let Some(global_dir) = xdg_config_home().map(|base| base.join(CONFIG_DIR_NAME)) {
-        roots.push(global_dir);
-    }
-
-    if let Ok(cwd) = std::env::current_dir() {
-        let mut cursor: Option<&Path> = Some(cwd.as_path());
-        while let Some(dir) = cursor {
-            roots.push(dir.to_path_buf());
-            cursor = dir.parent();
-        }
-    }
-
-    roots
-}
-
-fn canonicalize_existing_ancestor(path: &Path) -> Option<PathBuf> {
-    let mut cursor = Some(path);
-    while let Some(p) = cursor {
-        if let Ok(canonical) = fs::canonicalize(p) {
-            return Some(canonical);
-        }
-        cursor = p.parent();
-    }
-    None
-}
-
-fn ensure_allowed(path: &Path) -> Result<(), ConfigError> {
+/// Allowed parents (after canonicalization):
+/// - The XDG global config dir: `$XDG_CONFIG_HOME/opencode/`.
+/// - Any directory in `project_roots` (typically the user-managed project list).
+///
+/// Rejects symlinked parents to avoid surprise redirection.
+fn ensure_allowed(path: &Path, project_roots: &[PathBuf]) -> Result<(), ConfigError> {
     let file_name_ok = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -181,65 +156,28 @@ fn ensure_allowed(path: &Path) -> Result<(), ConfigError> {
         .parent()
         .ok_or_else(|| not_allowed(path, "path has no parent directory"))?;
 
-    // If the parent itself exists, refuse to follow symlinks. We check
-    // symlink_metadata to detect a symlinked directory before any canonicalize
-    // would silently resolve it.
     if let Ok(meta) = fs::symlink_metadata(parent) {
         if meta.file_type().is_symlink() {
             return Err(not_allowed(path, "parent directory is a symlink"));
         }
     }
 
-    // The parent may not exist yet (write creates it). Walk up until we find an
-    // existing ancestor we can canonicalize, then re-attach the missing tail.
-    let canonical_parent = match fs::canonicalize(parent) {
-        Ok(p) => p,
-        Err(_) => {
-            let existing = canonicalize_existing_ancestor(parent)
-                .ok_or_else(|| not_allowed(path, "no canonicalizable ancestor"))?;
-            // Append the tail (the part of `parent` past `existing`'s logical prefix).
-            // We can't compute a strict relative tail without the original existing
-            // path, so re-walk: find the first existing ancestor lexically.
-            let mut existing_lex = parent.to_path_buf();
-            while !existing_lex.exists() {
-                if !existing_lex.pop() {
-                    return Err(not_allowed(path, "no existing ancestor to anchor"));
-                }
-            }
-            let tail = parent
-                .strip_prefix(&existing_lex)
-                .map_err(|_| not_allowed(path, "could not derive tail from ancestor"))?;
-            existing.join(tail)
-        }
-    };
+    let canonical_parent = canonicalize_with_missing_tail(parent);
 
-    let test_roots = test_allowed_roots();
-    if !test_roots.is_empty() {
-        // Test mode: a root permits any descendant. This keeps the production
-        // exact-match semantics intact while letting tests exercise nested
-        // tempdir layouts without enumerating every subdir.
-        let canonical_test_roots: Vec<PathBuf> = test_roots
-            .iter()
-            .filter_map(|root| fs::canonicalize(root).ok().or_else(|| Some(root.clone())))
-            .collect();
-        let allowed = canonical_test_roots
-            .iter()
-            .any(|root| canonical_parent == *root || canonical_parent.starts_with(root));
-        return if allowed {
-            Ok(())
-        } else {
-            Err(not_allowed(path, "parent is outside allowed roots"))
-        };
+    let mut allowed_roots: Vec<PathBuf> = Vec::new();
+    if let Some(global_dir) = xdg_config_home().map(|base| base.join(CONFIG_DIR_NAME)) {
+        allowed_roots.push(global_dir);
+    }
+    for root in project_roots {
+        allowed_roots.push(root.clone());
     }
 
-    let canonical_roots: Vec<PathBuf> = production_allowed_roots()
+    let canonical_roots: Vec<PathBuf> = allowed_roots
         .iter()
-        .filter_map(|root| fs::canonicalize(root).ok().or_else(|| Some(root.clone())))
+        .map(|root| canonicalize_with_missing_tail(root))
         .collect();
 
-    let allowed = canonical_roots.contains(&canonical_parent);
-
-    if allowed {
+    if canonical_roots.contains(&canonical_parent) {
         Ok(())
     } else {
         Err(not_allowed(path, "parent is outside allowed roots"))
@@ -274,8 +212,8 @@ fn revision(raw: &[u8], metadata: &fs::Metadata) -> (String, Option<u128>) {
     )
 }
 
-fn current_revision(path: &Path) -> Result<RevisionState, ConfigError> {
-    ensure_allowed(path)?;
+fn current_revision(path: &Path, project_roots: &[PathBuf]) -> Result<RevisionState, ConfigError> {
+    ensure_allowed(path, project_roots)?;
 
     if !path.exists() {
         return Ok(RevisionState {
@@ -294,8 +232,8 @@ fn current_revision(path: &Path) -> Result<RevisionState, ConfigError> {
     })
 }
 
-pub fn read(path: PathBuf) -> Result<ReadResult, ConfigError> {
-    ensure_allowed(&path)?;
+pub fn read(path: PathBuf, project_roots: &[PathBuf]) -> Result<ReadResult, ConfigError> {
+    ensure_allowed(&path, project_roots)?;
 
     if !path.exists() {
         return Ok(ReadResult {
@@ -335,10 +273,11 @@ pub fn write(
     path: PathBuf,
     value: &Value,
     expected_revision: Option<String>,
+    project_roots: &[PathBuf],
 ) -> Result<WriteResult, ConfigError> {
-    ensure_allowed(&path)?;
+    ensure_allowed(&path, project_roots)?;
 
-    let current = current_revision(&path)?;
+    let current = current_revision(&path, project_roots)?;
     if current.revision != expected_revision {
         return Err(ConfigError::RevisionConflict {
             path,
@@ -377,7 +316,7 @@ pub fn write(
 
     fs::rename(&tmp, &path).map_err(map_io(path.clone()))?;
 
-    let written = current_revision(&path)?;
+    let written = current_revision(&path, project_roots)?;
     Ok(WriteResult {
         path,
         revision: written.revision.unwrap_or_default(),
@@ -392,45 +331,23 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    /// RAII guard that pushes a tempdir onto the thread-local allow-list and
-    /// pops it on drop. Without this, `ensure_allowed` would refuse paths
-    /// outside the user's real `~/.config/opencode/` and the cwd chain.
-    struct AllowGuard;
-
-    impl AllowGuard {
-        fn new(dir: &TempDir) -> Self {
-            let canonical = fs::canonicalize(dir.path()).unwrap();
-            // Allow the canonical tempdir and any nested directory the test
-            // may write into (we treat each pushed path as an allowed parent).
-            TEST_ALLOWED_ROOTS.with(|cell| cell.borrow_mut().push(canonical));
-            AllowGuard
-        }
-
-        fn add(&self, path: PathBuf) {
-            TEST_ALLOWED_ROOTS.with(|cell| cell.borrow_mut().push(path));
-        }
-    }
-
-    impl Drop for AllowGuard {
-        fn drop(&mut self) {
-            TEST_ALLOWED_ROOTS.with(|cell| cell.borrow_mut().clear());
-        }
-    }
-
     fn opencode_path(dir: &TempDir) -> PathBuf {
         dir.path().join("opencode.json")
     }
 
-    fn write_with_revision(path: PathBuf, value: &Value) -> WriteResult {
-        let expected = current_revision(&path).unwrap().revision;
-        write(path, value, expected).unwrap()
+    fn roots(dir: &TempDir) -> Vec<PathBuf> {
+        vec![dir.path().to_path_buf()]
+    }
+
+    fn write_with_revision(path: PathBuf, value: &Value, project_roots: &[PathBuf]) -> WriteResult {
+        let expected = current_revision(&path, project_roots).unwrap().revision;
+        write(path, value, expected, project_roots).unwrap()
     }
 
     #[test]
     fn read_returns_exists_false_when_missing() {
         let dir = TempDir::new().unwrap();
-        let _guard = AllowGuard::new(&dir);
-        let result = read(opencode_path(&dir)).unwrap();
+        let result = read(opencode_path(&dir), &roots(&dir)).unwrap();
         assert!(!result.exists);
         assert!(result.raw.is_none());
         assert!(result.value.is_none());
@@ -441,12 +358,11 @@ mod tests {
     #[test]
     fn write_then_read_roundtrips() {
         let dir = TempDir::new().unwrap();
-        let _guard = AllowGuard::new(&dir);
         let path = opencode_path(&dir);
         let value = json!({ "model": "anthropic/claude-opus-4-7" });
 
-        write(path.clone(), &value, None).unwrap();
-        let result = read(path).unwrap();
+        write(path.clone(), &value, None, &roots(&dir)).unwrap();
+        let result = read(path, &roots(&dir)).unwrap();
 
         assert!(result.exists);
         assert!(result.revision.is_some());
@@ -457,18 +373,19 @@ mod tests {
     #[test]
     fn write_creates_parent_directories() {
         let dir = TempDir::new().unwrap();
-        let _guard = AllowGuard::new(&dir);
         let nested = dir.path().join("deep").join("nested").join("opencode.json");
-        write(nested.clone(), &json!({}), None).unwrap();
+        // Allow the nested parent dir as a root since it is what ensure_allowed
+        // walks against.
+        let project_roots = vec![dir.path().join("deep").join("nested")];
+        write(nested.clone(), &json!({}), None, &project_roots).unwrap();
         assert!(nested.exists());
     }
 
     #[test]
     fn write_is_atomic_via_tmp_file() {
         let dir = TempDir::new().unwrap();
-        let _guard = AllowGuard::new(&dir);
         let path = opencode_path(&dir);
-        write(path.clone(), &json!({ "ok": true }), None).unwrap();
+        write(path.clone(), &json!({ "ok": true }), None, &roots(&dir)).unwrap();
 
         let tmp = path.with_extension("json.tmp");
         assert!(!tmp.exists());
@@ -477,89 +394,87 @@ mod tests {
     #[test]
     fn read_rejects_disallowed_filenames() {
         let dir = TempDir::new().unwrap();
-        let _guard = AllowGuard::new(&dir);
         let path = dir.path().join("evil.json");
-        let err = read(path).unwrap_err();
+        let err = read(path, &roots(&dir)).unwrap_err();
         assert!(matches!(err, ConfigError::PathNotAllowed { .. }));
     }
 
     #[test]
     fn write_rejects_disallowed_filenames() {
         let dir = TempDir::new().unwrap();
-        let _guard = AllowGuard::new(&dir);
         let path = dir.path().join("evil.json");
-        let err = write(path, &json!({}), None).unwrap_err();
+        let err = write(path, &json!({}), None, &roots(&dir)).unwrap_err();
         assert!(matches!(err, ConfigError::PathNotAllowed { .. }));
     }
 
     #[test]
     fn read_returns_json_error_on_invalid_content() {
         let dir = TempDir::new().unwrap();
-        let _guard = AllowGuard::new(&dir);
         let path = opencode_path(&dir);
         fs::write(&path, "{ not json").unwrap();
-        let err = read(path).unwrap_err();
+        let err = read(path, &roots(&dir)).unwrap_err();
         assert!(matches!(err, ConfigError::Json { .. }));
     }
 
     #[test]
     fn write_overwrites_existing_file_with_matching_revision() {
         let dir = TempDir::new().unwrap();
-        let _guard = AllowGuard::new(&dir);
         let path = opencode_path(&dir);
-        write(path.clone(), &json!({ "v": 1 }), None).unwrap();
-        write_with_revision(path.clone(), &json!({ "v": 2 }));
-        let result = read(path).unwrap();
+        write(path.clone(), &json!({ "v": 1 }), None, &roots(&dir)).unwrap();
+        write_with_revision(path.clone(), &json!({ "v": 2 }), &roots(&dir));
+        let result = read(path, &roots(&dir)).unwrap();
         assert_eq!(result.value.unwrap(), json!({ "v": 2 }));
     }
 
     #[test]
     fn write_with_stale_revision_returns_conflict() {
         let dir = TempDir::new().unwrap();
-        let _guard = AllowGuard::new(&dir);
         let path = opencode_path(&dir);
-        write(path.clone(), &json!({ "v": 1 }), None).unwrap();
-        let revision = read(path.clone()).unwrap().revision;
+        write(path.clone(), &json!({ "v": 1 }), None, &roots(&dir)).unwrap();
+        let revision = read(path.clone(), &roots(&dir)).unwrap().revision;
         fs::write(&path, "{\"v\":3}\n").unwrap();
 
-        let err = write(path.clone(), &json!({ "v": 2 }), revision).unwrap_err();
+        let err = write(path.clone(), &json!({ "v": 2 }), revision, &roots(&dir)).unwrap_err();
         assert!(matches!(err, ConfigError::RevisionConflict { .. }));
-        assert_eq!(read(path).unwrap().value.unwrap(), json!({ "v": 3 }));
+        assert_eq!(
+            read(path, &roots(&dir)).unwrap().value.unwrap(),
+            json!({ "v": 3 })
+        );
     }
 
     #[test]
     fn write_expected_missing_conflicts_when_file_appeared() {
         let dir = TempDir::new().unwrap();
-        let _guard = AllowGuard::new(&dir);
         let path = opencode_path(&dir);
         fs::write(&path, "{\"v\":1}\n").unwrap();
 
-        let err = write(path, &json!({ "v": 2 }), None).unwrap_err();
+        let err = write(path, &json!({ "v": 2 }), None, &roots(&dir)).unwrap_err();
         assert!(matches!(err, ConfigError::RevisionConflict { .. }));
     }
 
     #[test]
     fn write_existing_file_creates_backup() {
         let dir = TempDir::new().unwrap();
-        let _guard = AllowGuard::new(&dir);
         let path = opencode_path(&dir);
-        write(path.clone(), &json!({ "v": 1 }), None).unwrap();
-        let result = write_with_revision(path.clone(), &json!({ "v": 2 }));
+        write(path.clone(), &json!({ "v": 1 }), None, &roots(&dir)).unwrap();
+        let result = write_with_revision(path.clone(), &json!({ "v": 2 }), &roots(&dir));
 
         let backup = result.backup_path.unwrap();
         assert!(backup.exists());
         let backup_value: Value =
             serde_json::from_str(&fs::read_to_string(backup).unwrap()).unwrap();
         assert_eq!(backup_value, json!({ "v": 1 }));
-        assert_eq!(read(path).unwrap().value.unwrap(), json!({ "v": 2 }));
+        assert_eq!(
+            read(path, &roots(&dir)).unwrap().value.unwrap(),
+            json!({ "v": 2 })
+        );
     }
 
     #[test]
     fn write_missing_file_does_not_create_backup() {
         let dir = TempDir::new().unwrap();
-        let _guard = AllowGuard::new(&dir);
         let path = opencode_path(&dir);
-        let result = write(path.clone(), &json!({ "v": 1 }), None).unwrap();
+        let result = write(path.clone(), &json!({ "v": 1 }), None, &roots(&dir)).unwrap();
 
         assert!(result.backup_path.is_none());
         assert!(!path.with_file_name("opencode.json.bak").exists());
@@ -567,12 +482,11 @@ mod tests {
 
     #[test]
     fn ensure_allowed_rejects_paths_outside_allowed_roots() {
-        // No AllowGuard installed: only production roots apply, and the
-        // tempdir is neither inside ~/.config/opencode nor an ancestor of cwd.
-        TEST_ALLOWED_ROOTS.with(|cell| cell.borrow_mut().clear());
         let dir = TempDir::new().unwrap();
         let path = opencode_path(&dir);
-        let err = read(path).unwrap_err();
+        // Empty roots: the tempdir is neither inside ~/.config/opencode nor in
+        // the project allow-list, so the read must fail.
+        let err = read(path, &[]).unwrap_err();
         match err {
             ConfigError::PathNotAllowed { reason, .. } => {
                 assert_eq!(reason, "parent is outside allowed roots");
@@ -582,24 +496,17 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn ensure_allowed_rejects_symlinked_parent() {
         let dir = TempDir::new().unwrap();
         let real = dir.path().join("real");
         fs::create_dir(&real).unwrap();
         let link = dir.path().join("link");
-        #[cfg(unix)]
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        #[cfg(not(unix))]
-        {
-            // Skip on non-unix; we don't have a portable symlink primitive
-            // available without elevated privileges on Windows.
-            return;
-        }
 
-        let guard = AllowGuard::new(&dir);
-        guard.add(link.clone());
+        let project_roots = vec![link.clone()];
         let path = link.join("opencode.json");
-        let err = read(path).unwrap_err();
+        let err = read(path, &project_roots).unwrap_err();
         match err {
             ConfigError::PathNotAllowed { reason, .. } => {
                 assert_eq!(reason, "parent directory is a symlink");
