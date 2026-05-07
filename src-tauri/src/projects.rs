@@ -84,7 +84,7 @@ pub fn load(app: &AppHandle) -> Result<Vec<ManagedProject>, ProjectsError> {
     })?;
     let mut projects: Vec<ManagedProject> =
         serde_json::from_str(&content).map_err(|source| ProjectsError::Json { source })?;
-    projects.sort_by(|a, b| b.last_used.cmp(&a.last_used));
+    projects.sort_by_key(|p| std::cmp::Reverse(p.last_used));
     refresh_existence(&mut projects);
     Ok(projects)
 }
