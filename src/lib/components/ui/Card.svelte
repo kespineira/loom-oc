@@ -28,6 +28,7 @@
 
 <style>
   .card {
+    position: relative;
     background: var(--bg-1);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
@@ -35,6 +36,19 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* Hairline highlight at the very top of every card. Sits on top of the
+     border to suggest light coming from above without being a real shadow. */
+  .card::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 1px;
+    background: var(--hairline-top);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    pointer-events: none;
   }
 
   .card--danger {
@@ -57,10 +71,12 @@
 
   .card__title {
     margin: 0;
+    font-family: var(--font-display);
     font-size: var(--text-lg);
     font-weight: 600;
     color: var(--text-primary);
     line-height: var(--leading-tight);
+    letter-spacing: -0.01em;
   }
 
   .card__description {

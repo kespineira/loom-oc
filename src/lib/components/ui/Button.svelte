@@ -33,6 +33,7 @@
   {type}
   class="btn btn--{variant} btn--{size} {className}"
   class:is-loading={loading}
+  class:is-icon-only={!children}
   disabled={disabled || loading}
   {...rest}
 >
@@ -60,12 +61,19 @@
     font-family: var(--font-sans);
     font-weight: 500;
     line-height: 1;
+    letter-spacing: -0.005em;
     white-space: nowrap;
     cursor: pointer;
     transition:
       background-color var(--duration-fast) var(--ease),
       border-color var(--duration-fast) var(--ease),
-      color var(--duration-fast) var(--ease);
+      color var(--duration-fast) var(--ease),
+      box-shadow var(--duration-fast) var(--ease),
+      transform var(--duration-fast) var(--ease);
+  }
+
+  .btn:active:not(:disabled) {
+    transform: translateY(0.5px);
   }
 
   .btn:disabled {
@@ -94,19 +102,39 @@
     font-size: var(--text-md);
   }
 
+  /* Icon-only buttons collapse padding to a square footprint. */
+  .btn--sm.is-icon-only {
+    padding: 0;
+    width: 28px;
+  }
+  .btn--md.is-icon-only {
+    padding: 0;
+    width: 32px;
+  }
+
   /* Variants */
   .btn--primary {
-    background: var(--accent);
+    background: linear-gradient(180deg, var(--accent-hover), var(--accent));
     color: var(--accent-text);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.18),
+      0 1px 2px rgba(0, 0, 0, 0.18);
   }
   .btn--primary:hover:not(:disabled) {
-    background: var(--accent-hover);
+    background: linear-gradient(180deg, var(--accent-hover), var(--accent-hover));
+  }
+  .btn--primary:focus-visible {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.18),
+      var(--accent-glow);
+    outline: none;
   }
 
   .btn--secondary {
     background: var(--bg-2);
     color: var(--text-primary);
     border-color: var(--border-default);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
   }
   .btn--secondary:hover:not(:disabled) {
     background: var(--bg-3);
@@ -118,7 +146,7 @@
     color: var(--text-secondary);
   }
   .btn--ghost:hover:not(:disabled) {
-    background: var(--bg-2);
+    background: color-mix(in oklab, var(--bg-2) 80%, transparent);
     color: var(--text-primary);
   }
 

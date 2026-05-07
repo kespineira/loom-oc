@@ -12,7 +12,8 @@ The audience is developers — primarily DevOps and platform engineers — editi
 2. **Text before icons.** Icons are used only when they add real recognition (status, severity, scope). No decorative icons next to every label.
 3. **Honest state.** When something is unsaved, it shows. When something is destructive, it warns. When something differs from disk, the diff is visible.
 4. **Keyboard-first.** Power users live in shortcuts. Every primary action has one, focus is always visible, tab order is intentional.
-5. **Boring on purpose.** This is a configuration tool, not a consumer app. No bouncy animations, no gradients, no marketing flourishes.
+5. **Boring on purpose, native in feel.** This is a configuration tool, not a consumer app. No bouncy animations, no marketing flourishes. The one exception to "no gradients" is a single 1px hairline at the top of cards, modals and toasts that simulates light coming from above — used to suggest material depth in the same way macOS does. Anything beyond that is forbidden.
+6. **Native to the host OS.** On macOS the window uses a translucent sidebar material, traffic-lights overlay and the system font stack (SF Pro). On Linux the window stays opaque but inherits the same font fallback chain. The chrome should feel like it belongs.
 
 ---
 
@@ -24,18 +25,24 @@ All tokens live in `src/app.css` as CSS custom properties. No external token sys
 
 The palette is neutral-cool with a single warm accent (amber). Dark by default; light theme overrides only the tokens that change.
 
+On macOS the window is configured with `transparent: true` and a `sidebar` vibrancy material. To let that material read through, `.platform-macos` overrides `--bg-0` to a translucent value. Cards and elevated surfaces (`--bg-1`+) stay opaque so text never sits on top of vibrancy.
+
 ```css
 :root {
   /* Surfaces */
-  --bg-0: #0d0f12; /* window background */
+  --bg-0: #0c0e12; /* window background — translucent on macOS */
   --bg-1: #14171c; /* panels, cards */
   --bg-2: #1b1f26; /* elevated, hover */
   --bg-3: #232830; /* hover over bg-2, table headers */
+  --bg-0-opaque: #0c0e12; /* fallback for surfaces that must not be translucent */
 
   /* Borders */
-  --border-subtle: #232830;
+  --border-subtle: #1f242c;
   --border-default: #2d333d;
   --border-strong: #3a4250;
+  /* Hairline gradient applied to the top edge of cards/modals/toasts.
+     The single allowed gradient — see principle 5. */
+  --hairline-top: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0));
 
   /* Text */
   --text-primary: #e6e8eb;
@@ -96,16 +103,23 @@ The palette is neutral-cool with a single warm accent (amber). Dark by default; 
 
 ### 2.2 Typography
 
+System-first. The app should feel native to the host OS, so the sans stack starts with `-apple-system` / `BlinkMacSystemFont` / `SF Pro Text`. Inter is the Linux/Windows fallback so the layout still resolves to the same metrics if the system font is missing. The mono stack starts with `ui-monospace` / `SF Mono` and falls back to JetBrains Mono.
+
 Three mental categories:
 
-- **Sans (Inter)** — prose, labels, buttons, navigation.
-- **Mono (JetBrains Mono)** — any value the user would write inside a `.json` file. Model names (`anthropic/claude-sonnet-4-5`), paths, JSON keys, commands, IDs.
-- **Tabular numerals** — for tables of numbers (timeouts, rate limits): `font-variant-numeric: tabular-nums`.
+- **Sans** (`--font-sans`) — prose, labels, buttons, navigation.
+- **Display** (`--font-display`) — page titles, the wordmark, card titles. Same family as sans on every supported OS today, but kept as a separate token so we can tighten tracking and feature-settings centrally.
+- **Mono** (`--font-mono`) — any value the user would write inside a `.json` file. Model names (`anthropic/claude-sonnet-4-5`), paths, JSON keys, commands, IDs.
+- **Tabular numerals** — for tables of numbers (timeouts, rate limits): `font-variant-numeric: tabular-nums`, or use the `.num` utility class.
 
 ```css
 :root {
-  --font-sans: "Inter", -apple-system, "Segoe UI", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", Menlo, monospace;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display:
+    -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 
   --text-xs: 11px;
   --text-sm: 12px;
@@ -158,18 +172,21 @@ Three mental categories:
   --radius-md: 6px; /* inputs, buttons */
   --radius-lg: 8px; /* cards, panels */
   --radius-xl: 12px; /* modals */
+  --radius-window: 10px; /* matches the macOS window corner */
 }
 ```
 
 ### 2.5 Shadows
 
-Sparingly used. In dark mode, shadows are nearly invisible — use borders for separation instead.
+Sparingly used. In dark mode, shadows are nearly invisible — use hairlines and borders for separation. The two named tokens are: `--shadow-card` (faint inset highlight for surfaces flush against the window) and `--shadow-overlay` (popovers, command palette, toasts that float above the workspace).
 
 ```css
 :root {
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 4px 8px rgba(0, 0, 0, 0.4);
   --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-overlay: 0 16px 48px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 ```
 
@@ -177,9 +194,12 @@ Sparingly used. In dark mode, shadows are nearly invisible — use borders for s
 
 ```css
 :root {
-  --sidebar-width: 220px;
-  --titlebar-height: 36px;
-  --statusbar-height: 28px;
+  --sidebar-width: 232px;
+  --titlebar-height: 44px;
+  --statusbar-height: 26px;
+  /* macOS reserves the leading 76px of the titlebar for the traffic-lights
+     overlay — collapses to 0 on Linux/Windows. */
+  --titlebar-leading-pad: 0px;
 }
 ```
 
@@ -191,44 +211,58 @@ Sparingly used. In dark mode, shadows are nearly invisible — use borders for s
   --duration-normal: 150ms;
   --duration-slow: 250ms;
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1); /* overlays only */
 }
 ```
 
 **Rules**
 
 - Hover/focus transitions: `--duration-fast`.
-- Menus, popovers, toasts: `--duration-normal`, fade + 4px translate.
-- Modals: `--duration-slow`, fade + scale 0.96 → 1.
-- No bounces, no springs, no playful easings.
+- Menus, popovers, toasts: `--duration-normal`, fade + 4px translate, `--ease-out-expo`.
+- Modals and command palette: `--duration-slow`, fade + scale 0.985 → 1, `--ease-out-expo`.
+- No bounces, no springs, no playful easings. `--ease-out-expo` is reserved for floating surfaces — never use it on inline state changes.
 - Respect `prefers-reduced-motion: reduce` by disabling all transitions.
 
 ---
 
 ## 3. Layout
 
-Three-zone window:
+Three-zone window. The titlebar is custom-drawn but uses Tauri's `titleBarStyle: "Overlay"` so the macOS traffic lights stay native — they sit on top of our drag region with `--titlebar-leading-pad` reserving room for them.
 
 ```
-┌──────────────────────────────────────────────────────────┐
-│ Titlebar  36px  (drag region, custom Tauri decorations)  │
-├──────────┬───────────────────────────────────────────────┤
-│          │                                               │
-│ Sidebar  │ Main content                                  │
-│ 220px    │ (max-width 1100px, padding 24/32)             │
-│          │                                               │
-│          │                                               │
-├──────────┴───────────────────────────────────────────────┤
-│ Statusbar 28px (scope, dirty state, OpenCode version)    │
-└──────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────┐
+│ Titlebar 44px — wordmark · scope picker · drag · toolbar       │
+├──────────────┬─────────────────────────────────────────────────┤
+│              │                                                 │
+│ Sidebar      │ Workspace                                       │
+│ 232px        │ (padding 24/24)                                 │
+│ (icons +     │                                                 │
+│  labels)     │                                                 │
+│              │                                                 │
+├──────────────┴─────────────────────────────────────────────────┤
+│ Statusbar 26px — scope · path · saved/unsaved · undo · version │
+└────────────────────────────────────────────────────────────────┘
 ```
 
-**Sidebar.** Sections grouped: Agents, Providers, MCP Servers, Permissions, Commands, Settings. Items 32px tall, padding 8/12, optional 16×16 icon on the left.
+**Titlebar.** Houses the wordmark, the active scope picker, and the toolbar (sidebar toggle, undo/redo, command palette, theme toggle, refresh, save). Drag region is everything not explicitly marked `-webkit-app-region: no-drag`. On macOS, the leading 76px is reserved for traffic lights; on Linux that space collapses to zero and the wordmark sits flush.
 
-**Statusbar.** Always-visible state: current scope (Global / Project), unsaved changes indicator (an `--accent` dot when dirty), detected OpenCode version. Crucial for orientation.
+**Sidebar.** Sections: Settings, Agents, Providers, MCP, Permissions, Commands, Plugins. Items 34px tall, with a 16px icon, a label, and a 10.5px description. Active row has a 3px amber rail on its leading edge plus a subtle `bg-2` fill. The sidebar is transparent so the macOS vibrancy material reads through; on Linux the underlying `bg-0` is opaque so it reads as a normal solid panel.
+
+**Statusbar.** Always-visible state: current scope (Global / project name), full path of the active config, `config found` / `will be created`, `saved` / `unsaved` (amber when dirty), undo/redo counts, app version. Crucial for orientation — the path display lives here so it doesn't take editor real estate.
 
 ---
 
 ## 4. Components
+
+### 4.0 Native window
+
+On macOS, `tauri.conf.json` configures the main window with:
+
+- `transparent: true` and `windowEffects.effects: ["sidebar"]` so the body reads against a vibrancy material.
+- `titleBarStyle: "Overlay"` and `hiddenTitle: true` so we can draw under the traffic lights.
+- `trafficLightPosition: { x: 14, y: 18 }` to center the buttons inside our 44px titlebar.
+
+On Linux/Windows the same config is honoured by Tauri but the unsupported keys silently degrade — the window appears with a normal opaque body (bg-0 stays solid) and standard window decorations. The runtime tags `<html>` with `platform-macos` / `platform-linux` / `platform-windows` so platform-specific token overrides can branch off that.
 
 ### 4.1 Buttons
 
@@ -387,20 +421,26 @@ UI copy is part of the design system.
 src/
 ├── app.css                       # tokens (this document → CSS)
 ├── lib/
-│   └── components/
-│       └── ui/                   # primitives built on tokens
-│           ├── Button.svelte
-│           ├── TextInput.svelte
-│           ├── CodeInput.svelte
-│           ├── Select.svelte
-│           ├── Combobox.svelte
-│           ├── Textarea.svelte
-│           ├── Toggle.svelte
-│           ├── Card.svelte
-│           ├── Badge.svelte
-│           ├── Toast.svelte
-│           ├── DiffViewer.svelte
-│           └── PermissionMatrix.svelte
+│   ├── components/
+│   │   └── ui/                   # primitives built on tokens
+│   │       ├── Button.svelte
+│   │       ├── TextInput.svelte
+│   │       ├── CodeInput.svelte
+│   │       ├── Select.svelte
+│   │       ├── Combobox.svelte
+│   │       ├── Textarea.svelte
+│   │       ├── Toggle.svelte
+│   │       ├── Card.svelte
+│   │       ├── Badge.svelte
+│   │       ├── SidebarNav.svelte
+│   │       ├── Titlebar.svelte
+│   │       ├── Modal.svelte
+│   │       ├── Toast.svelte
+│   │       ├── DiffViewer.svelte
+│   │       └── PermissionMatrix.svelte
+│   └── stores/
+│       ├── theme.svelte.ts       # dark/light + system-tracking
+│       └── platform.svelte.ts    # tags <html> with platform-{mac,linux,...}
 └── routes/
     └── ...
 ```

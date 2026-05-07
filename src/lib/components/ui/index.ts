@@ -14,5 +14,6 @@ export { default as SidebarNav } from "./SidebarNav.svelte";
 export { default as TabNav } from "./TabNav.svelte";
 export { default as Textarea } from "./Textarea.svelte";
 export { default as TextInput } from "./TextInput.svelte";
+export { default as Titlebar } from "./Titlebar.svelte";
 export { default as Toast } from "./Toast.svelte";
 export { default as Toggle } from "./Toggle.svelte";
