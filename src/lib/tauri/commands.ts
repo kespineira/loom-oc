@@ -34,20 +34,33 @@ export type WriteResult = {
   backup_path: string | null;
 };
 
+/** On-disk format of an agent file. `md` is the canonical
+ *  Markdown-with-YAML-frontmatter shape; `json` is the alternative JSON
+ *  object form, where `prompt` is a frontmatter field rather than the
+ *  Markdown body. */
+export type AgentFileFormat = "md" | "json";
+
 export type AgentFile = {
   path: string;
   name: string;
-  /** Frontmatter encoded as JSON-equivalent values; round-trips through
-   *  serde_yml on the backend so unknown keys are preserved. Always an
+  /** Frontmatter encoded as JSON-equivalent values. For Markdown files
+   *  this round-trips through serde_yml on the backend; for JSON files
+   *  it is the entire file. Unknown keys are preserved. Always an
    *  object on read. */
   frontmatter: Record<string, unknown>;
-  /** Markdown body that follows the frontmatter delimiter. For agent
-   *  files this is the system prompt. */
+  /** Markdown body that follows the frontmatter delimiter. For
+   *  Markdown-format agent files this is the system prompt. For
+   *  JSON-format agent files this is always the empty string —
+   *  `prompt` lives inside `frontmatter` instead. */
   body: string;
   /** Original file contents, used for diff display. */
   raw: string;
   revision: string | null;
   mtime_ms: number | null;
+  /** Discriminator so the editor can render the right affordances and
+   *  the backend can re-emit the file in its original format on
+   *  write. */
+  format: AgentFileFormat;
 };
 
 /** A `.opencode/command[s]/<name>.md` file. Mirrors `AgentFile` shape so

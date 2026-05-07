@@ -3,14 +3,17 @@
 //! OpenCode supports two ways to declare an agent or command:
 //!   1. As a key inside `opencode.json` under `agent.<name>` /
 //!      `command.<name>` (handled by [`crate::config`]).
-//!   2. As a standalone Markdown file with YAML frontmatter at
-//!      `<scope_root>/.opencode/{agent[s]|command[s]}/<name>.md`.
-//!      For agents the body is the system prompt; for commands the body is
-//!      the `template`.
+//!   2. As a standalone file at
+//!      `<scope_root>/.opencode/{agent[s]|command[s]}/<name>.<ext>`.
+//!      For Markdown files (`.md`, supported for both agents and commands)
+//!      the body is the system prompt (agents) or `template` (commands);
+//!      for JSON files (`.json`, agents only) the contents are the same
+//!      shape as a single agent entry inside `opencode.json`'s `agent`
+//!      map and there is no separate body — `prompt` is part of the JSON.
 //!
 //! This module reads, writes, and deletes those files atomically with the
 //! same revision/mtime conflict-detection scheme used for `opencode.json`,
-//! while preserving any unknown frontmatter keys on round-trip.
+//! while preserving any unknown keys on round-trip.
 //!
 //! The OpenCode docs say the canonical directory names are plural
 //! (`agents/`, `commands/`); singular (`agent/`, `command/`) variants are
@@ -67,6 +70,53 @@ impl DefinitionKind {
         match self {
             DefinitionKind::Agent => "parent must be .opencode/agent or .opencode/agents",
             DefinitionKind::Command => "parent must be .opencode/command or .opencode/commands",
+        }
+    }
+
+    /// Allowed file extensions for this kind. Agents support both
+    /// Markdown-with-frontmatter and standalone JSON; commands are
+    /// Markdown-only (per OpenCode docs at the time of writing).
+    pub fn allowed_extensions(self) -> &'static [&'static str] {
+        match self {
+            DefinitionKind::Agent => &["md", "json"],
+            DefinitionKind::Command => &["md"],
+        }
+    }
+
+    pub fn extension_reason(self) -> &'static str {
+        match self {
+            DefinitionKind::Agent => "filename must be <name>.md or <name>.json (no leading dot)",
+            DefinitionKind::Command => "filename must be <name>.md (no leading dot)",
+        }
+    }
+}
+
+/// On-disk format of an agent definition file. `Md` is the canonical
+/// Markdown-with-YAML-frontmatter shape; `Json` is the alternative single
+/// JSON object form (where `prompt` is a frontmatter field rather than the
+/// body of a Markdown file).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentFileFormat {
+    Md,
+    Json,
+}
+
+impl AgentFileFormat {
+    /// Pick the format from the path's file extension. Returns an error if
+    /// the extension is missing or unrecognised. Case-insensitive.
+    pub fn from_path(path: &Path) -> Result<Self, DefinitionsError> {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase());
+        match ext.as_deref() {
+            Some("md") => Ok(AgentFileFormat::Md),
+            Some("json") => Ok(AgentFileFormat::Json),
+            _ => Err(DefinitionsError::PathNotAllowed {
+                path: path.to_path_buf(),
+                reason: "agent file extension must be .md or .json",
+            }),
         }
     }
 }
@@ -157,12 +207,21 @@ pub struct AgentFile {
     pub path: PathBuf,
     pub name: String,
     /// Frontmatter exposed to the frontend as JSON (since IPC uses serde_json
-    /// natively). YAML scalars/sequences/maps round-trip cleanly through this.
+    /// natively). For Markdown files this is the YAML frontmatter; for JSON
+    /// files this is the entire file contents. Unknown keys round-trip
+    /// cleanly in both directions.
     pub frontmatter: JsonValue,
+    /// Markdown body that follows the frontmatter delimiter. For JSON-format
+    /// agent files this is always the empty string — the prompt lives in
+    /// `frontmatter.prompt` instead of in a separate body block.
     pub body: String,
     pub raw: String,
     pub revision: Option<String>,
     pub mtime_ms: Option<u128>,
+    /// Discriminator so the frontend can render the right edit affordances
+    /// (no body textarea for JSON) and so the backend can re-emit the file
+    /// in its original format on write.
+    pub format: AgentFileFormat,
 }
 
 /// `CommandFile` mirrors `AgentFile` exactly so the frontend can use the
@@ -247,7 +306,9 @@ pub fn opencode_dir(target: ConfigTarget, cwd: Option<&PathBuf>) -> Option<PathB
 
 /// Generic validator for definition files (agents or commands). Validates
 /// that `path` is a permissible location:
-///   - filename ends with `.md` and the stem is a non-empty plain identifier
+///   - filename has an allowed extension for this kind (agents: `.md` or
+///     `.json`; commands: `.md`) and the stem is a non-empty plain
+///     identifier
 ///   - parent directory is one of the allowed dirs for `kind`
 ///     (agent[s] or command[s]) under either the XDG opencode root or a
 ///     managed project root
@@ -265,12 +326,15 @@ pub fn ensure_allowed_definition_file(
     let extension_ok = path
         .extension()
         .and_then(|ext| ext.to_str())
-        .map(|ext| ext.eq_ignore_ascii_case("md"))
+        .map(|ext| {
+            let lower = ext.to_ascii_lowercase();
+            kind.allowed_extensions().contains(&lower.as_str())
+        })
         .unwrap_or(false);
     if !file_stem_ok || !extension_ok {
         return Err(DefinitionsError::PathNotAllowed {
             path: path.to_path_buf(),
-            reason: "filename must be <name>.md (no leading dot)",
+            reason: kind.extension_reason(),
         });
     }
 
@@ -468,17 +532,69 @@ fn read_definition_at(path: &Path) -> Result<ParsedDefinition, DefinitionsError>
     })
 }
 
-fn read_agent_at(path: &Path) -> Result<AgentFile, DefinitionsError> {
-    let p = read_definition_at(path)?;
+/// Parse a JSON-format agent file. The whole file is a single JSON object
+/// matching the shape of an entry in `opencode.json`'s `agent` map; the
+/// `body` of the resulting `AgentFile` is always empty since `prompt`
+/// lives inside the JSON object itself.
+fn read_agent_json_at(path: &Path) -> Result<AgentFile, DefinitionsError> {
+    let raw_bytes = fs::read(path).map_err(map_io(path.to_path_buf()))?;
+    let metadata = fs::metadata(path).map_err(map_io(path.to_path_buf()))?;
+    let raw = String::from_utf8(raw_bytes.clone()).map_err(|source| DefinitionsError::Io {
+        path: path.to_path_buf(),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, source),
+    })?;
+    let (rev, mtime) = revision_for(&raw_bytes, &metadata);
+    // Empty file is treated as an empty object so a freshly-touched file
+    // is editable rather than blocking on a parse error.
+    let frontmatter: JsonValue = if raw.trim().is_empty() {
+        JsonValue::Object(serde_json::Map::new())
+    } else {
+        serde_json::from_str(&raw).map_err(|e| DefinitionsError::Frontmatter {
+            path: path.to_path_buf(),
+            message: format!("invalid JSON: {e}"),
+        })?
+    };
+    if !frontmatter.is_object() {
+        return Err(DefinitionsError::Frontmatter {
+            path: path.to_path_buf(),
+            message: "agent JSON file must contain a single JSON object at the top level"
+                .to_string(),
+        });
+    }
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_string();
     Ok(AgentFile {
-        path: p.path,
-        name: p.name,
-        frontmatter: p.frontmatter,
-        body: p.body,
-        raw: p.raw,
-        revision: p.revision,
-        mtime_ms: p.mtime_ms,
+        path: path.to_path_buf(),
+        name,
+        frontmatter,
+        body: String::new(),
+        raw,
+        revision: Some(rev),
+        mtime_ms: mtime,
+        format: AgentFileFormat::Json,
     })
+}
+
+fn read_agent_at(path: &Path) -> Result<AgentFile, DefinitionsError> {
+    match AgentFileFormat::from_path(path)? {
+        AgentFileFormat::Json => read_agent_json_at(path),
+        AgentFileFormat::Md => {
+            let p = read_definition_at(path)?;
+            Ok(AgentFile {
+                path: p.path,
+                name: p.name,
+                frontmatter: p.frontmatter,
+                body: p.body,
+                raw: p.raw,
+                revision: p.revision,
+                mtime_ms: p.mtime_ms,
+                format: AgentFileFormat::Md,
+            })
+        }
+    }
 }
 
 fn read_command_at(path: &Path) -> Result<CommandFile, DefinitionsError> {
@@ -535,7 +651,10 @@ where
             let extension_ok = path
                 .extension()
                 .and_then(|ext| ext.to_str())
-                .map(|ext| ext.eq_ignore_ascii_case("md"))
+                .map(|ext| {
+                    let lower = ext.to_ascii_lowercase();
+                    kind.allowed_extensions().contains(&lower.as_str())
+                })
                 .unwrap_or(false);
             if !extension_ok {
                 continue;
@@ -648,10 +767,83 @@ fn current_revision(path: &Path) -> Result<(Option<String>, Option<u128>), Defin
     Ok((Some(rev), mtime))
 }
 
-/// Shared writer used by both kinds. Identical I/O semantics: validate path,
-/// reject stale revision, write atomically via `<name>.md.tmp` + rename,
-/// keep a `.bak` copy if a previous version existed.
-fn write_definition_file(
+/// Atomically write `serialized` to `path`, observing the optimistic
+/// concurrency contract (`expected_revision` must match the file's current
+/// revision) and keeping a `.bak` copy of any previous version.
+///
+/// `tmp_extension` is appended to the existing extension (e.g.
+/// `"md"` + `"tmp"` -> `"md.tmp"`) so the temp file lives next to the
+/// destination on the same filesystem. `fallback_filename` is only used
+/// to construct the backup path on the (very unlikely) edge case that
+/// `path.file_name()` is non-UTF-8.
+fn atomic_write_with_revision_check(
+    path: &Path,
+    serialized: &[u8],
+    expected_revision: Option<String>,
+    fallback_filename: &str,
+) -> Result<(WriteDefinitionResult, ()), DefinitionsError> {
+    let (current_rev, current_mtime) = current_revision(path)?;
+    if current_rev != expected_revision {
+        return Err(DefinitionsError::RevisionConflict {
+            path: path.to_path_buf(),
+            expected_revision,
+            actual_revision: current_rev,
+            actual_mtime_ms: current_mtime,
+        });
+    }
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(map_io(parent.to_path_buf()))?;
+    }
+
+    let backup_path = if path.exists() {
+        let backup = path.with_file_name(format!(
+            "{}.bak",
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(fallback_filename)
+        ));
+        fs::copy(path, &backup).map_err(map_io(backup.clone()))?;
+        Some(backup)
+    } else {
+        None
+    };
+
+    // Append `.tmp` to whatever extension the destination already has so
+    // the temp file lives on the same filesystem and the original
+    // extension (`.md` vs `.json`) is preserved on rename.
+    let existing_ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default();
+    let tmp = if existing_ext.is_empty() {
+        path.with_extension("tmp")
+    } else {
+        path.with_extension(format!("{existing_ext}.tmp"))
+    };
+    {
+        let mut file = fs::File::create(&tmp).map_err(map_io(tmp.clone()))?;
+        file.write_all(serialized).map_err(map_io(tmp.clone()))?;
+        file.sync_all().map_err(map_io(tmp.clone()))?;
+    }
+    fs::rename(&tmp, path).map_err(map_io(path.to_path_buf()))?;
+
+    let (rev, mtime) = current_revision(path)?;
+    Ok((
+        WriteDefinitionResult {
+            path: path.to_path_buf(),
+            revision: rev.unwrap_or_default(),
+            mtime_ms: mtime,
+            backup_path,
+        },
+        (),
+    ))
+}
+
+/// Shared Markdown writer for both agents and commands. Validates the
+/// path, ensures the frontmatter is an object, then atomically writes the
+/// rendered Markdown.
+fn write_definition_md_file(
     path: PathBuf,
     frontmatter: &JsonValue,
     body: &str,
@@ -669,16 +861,6 @@ fn write_definition_file(
         });
     }
 
-    let (current_rev, current_mtime) = current_revision(&path)?;
-    if current_rev != expected_revision {
-        return Err(DefinitionsError::RevisionConflict {
-            path,
-            expected_revision,
-            actual_revision: current_rev,
-            actual_mtime_ms: current_mtime,
-        });
-    }
-
     let yaml = json_to_yaml(frontmatter).map_err(|message| DefinitionsError::Frontmatter {
         path: path.clone(),
         message,
@@ -689,41 +871,64 @@ fn write_definition_file(
             message,
         })?;
 
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(map_io(parent.to_path_buf()))?;
-    }
-
-    let backup_path = if path.exists() {
-        let backup = path.with_file_name(format!(
-            "{}.bak",
-            path.file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(fallback_filename)
-        ));
-        fs::copy(&path, &backup).map_err(map_io(backup.clone()))?;
-        Some(backup)
-    } else {
-        None
-    };
-
-    let tmp = path.with_extension("md.tmp");
-    {
-        let mut file = fs::File::create(&tmp).map_err(map_io(tmp.clone()))?;
-        file.write_all(serialized.as_bytes())
-            .map_err(map_io(tmp.clone()))?;
-        file.sync_all().map_err(map_io(tmp.clone()))?;
-    }
-    fs::rename(&tmp, &path).map_err(map_io(path.clone()))?;
-
-    let (rev, mtime) = current_revision(&path)?;
-    Ok(WriteDefinitionResult {
-        path,
-        revision: rev.unwrap_or_default(),
-        mtime_ms: mtime,
-        backup_path,
-    })
+    let (result, _) = atomic_write_with_revision_check(
+        &path,
+        serialized.as_bytes(),
+        expected_revision,
+        fallback_filename,
+    )?;
+    Ok(result)
 }
 
+/// Write a JSON-format agent file. Serializes `frontmatter` as pretty
+/// JSON (2-space indent, trailing newline) and re-uses the same atomic
+/// write + revision-check + `.bak` backup machinery as the Markdown
+/// writer. Unknown fields round-trip cleanly because we serialize the
+/// `serde_json::Value` we received without any field-list filtering.
+fn write_agent_json_file(
+    path: PathBuf,
+    frontmatter: &JsonValue,
+    expected_revision: Option<String>,
+    project_roots: &[PathBuf],
+) -> Result<WriteDefinitionResult, DefinitionsError> {
+    ensure_allowed_definition_file(&path, project_roots, DefinitionKind::Agent)?;
+
+    if !frontmatter.is_object() {
+        return Err(DefinitionsError::Frontmatter {
+            path: path.clone(),
+            message: "agent JSON file body must be a JSON object".to_string(),
+        });
+    }
+
+    let mut serialized =
+        serde_json::to_string_pretty(frontmatter).map_err(|e| DefinitionsError::Frontmatter {
+            path: path.clone(),
+            message: format!("could not serialize agent JSON: {e}"),
+        })?;
+    if !serialized.ends_with('\n') {
+        serialized.push('\n');
+    }
+
+    let (result, _) = atomic_write_with_revision_check(
+        &path,
+        serialized.as_bytes(),
+        expected_revision,
+        "agent.json",
+    )?;
+    Ok(result)
+}
+
+/// Write an agent file. Format is inferred from the path's extension
+/// (`.md` -> Markdown with YAML frontmatter, `.json` -> JSON object).
+/// Inferring from the extension means there's a single source of truth
+/// (the path the caller already chose) and no way for the format flag
+/// and the on-disk filename to drift apart.
+///
+/// Markdown writes use `frontmatter` for the YAML block and `body` for
+/// the prompt. JSON writes ignore `body` (the prompt lives inside
+/// `frontmatter.prompt` for this format); a non-empty `body` is
+/// rejected with a `Frontmatter` error so the frontend doesn't silently
+/// drop user input.
 pub fn write_agent_file(
     path: PathBuf,
     frontmatter: &JsonValue,
@@ -731,15 +936,28 @@ pub fn write_agent_file(
     expected_revision: Option<String>,
     project_roots: &[PathBuf],
 ) -> Result<WriteDefinitionResult, DefinitionsError> {
-    write_definition_file(
-        path,
-        frontmatter,
-        body,
-        expected_revision,
-        project_roots,
-        DefinitionKind::Agent,
-        "agent.md",
-    )
+    let format = AgentFileFormat::from_path(&path)?;
+    match format {
+        AgentFileFormat::Md => write_definition_md_file(
+            path,
+            frontmatter,
+            body,
+            expected_revision,
+            project_roots,
+            DefinitionKind::Agent,
+            "agent.md",
+        ),
+        AgentFileFormat::Json => {
+            if !body.is_empty() {
+                return Err(DefinitionsError::Frontmatter {
+                    path,
+                    message: "JSON agent files have no separate body — set `prompt` inside the JSON object instead"
+                        .to_string(),
+                });
+            }
+            write_agent_json_file(path, frontmatter, expected_revision, project_roots)
+        }
+    }
 }
 
 pub fn write_command_file(
@@ -749,7 +967,7 @@ pub fn write_command_file(
     expected_revision: Option<String>,
     project_roots: &[PathBuf],
 ) -> Result<WriteDefinitionResult, DefinitionsError> {
-    write_definition_file(
+    write_definition_md_file(
         path,
         frontmatter,
         body,
@@ -1251,5 +1469,236 @@ mod tests {
         .unwrap();
         delete_command_file(path.clone(), &project_roots(&dir)).unwrap();
         assert!(!path.exists());
+    }
+
+    // -- JSON-format agent files ---------------------------------------------
+
+    fn agent_json_file(dir: &TempDir, name: &str) -> PathBuf {
+        agent_dir(dir).join(format!("{name}.json"))
+    }
+
+    #[test]
+    fn write_then_read_json_agent_round_trip_preserves_unknown_fields() {
+        let dir = TempDir::new().unwrap();
+        let path = agent_json_file(&dir, "review");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let frontmatter = json!({
+            "description": "Reviews PRs",
+            "mode": "subagent",
+            "model": "anthropic/claude-sonnet-4-5",
+            "tools": { "bash": false },
+            "prompt": "You are a security reviewer.",
+            "weird_unknown": [1, "two", { "deep": true }],
+        });
+        let result =
+            write_agent_file(path.clone(), &frontmatter, "", None, &project_roots(&dir)).unwrap();
+        // The destination path's extension stays `.json` even though the
+        // shared writer keeps a temp file next to it.
+        assert!(result.path.extension().and_then(|e| e.to_str()) == Some("json"));
+
+        let loaded = read_agent_file(path.clone(), &project_roots(&dir)).unwrap();
+        assert_eq!(loaded.format, AgentFileFormat::Json);
+        assert_eq!(loaded.body, "");
+        assert_eq!(loaded.frontmatter, frontmatter);
+        // The raw bytes should be a parseable JSON object on their own.
+        let reparsed: serde_json::Value = serde_json::from_str(&loaded.raw).unwrap();
+        assert_eq!(reparsed, frontmatter);
+    }
+
+    #[test]
+    fn list_agent_files_returns_mixed_md_and_json() {
+        let dir = TempDir::new().unwrap();
+        // Markdown agent.
+        write_initial_agent(
+            &dir,
+            "foo",
+            "---\ndescription: md agent\nmode: subagent\n---\nMD body.\n",
+        );
+        // JSON agent.
+        let json_path = agent_json_file(&dir, "bar");
+        fs::create_dir_all(json_path.parent().unwrap()).unwrap();
+        fs::write(
+            &json_path,
+            "{\n  \"description\": \"json agent\",\n  \"mode\": \"primary\",\n  \"prompt\": \"hi\"\n}\n",
+        )
+        .unwrap();
+
+        let agents = list_agent_files(
+            ConfigTarget::Project,
+            Some(&dir.path().to_path_buf()),
+            &project_roots(&dir),
+        )
+        .unwrap();
+        let by_name: std::collections::HashMap<&str, &AgentFile> =
+            agents.iter().map(|a| (a.name.as_str(), a)).collect();
+        let foo = by_name.get("foo").expect("md agent should be returned");
+        let bar = by_name.get("bar").expect("json agent should be returned");
+        assert_eq!(foo.format, AgentFileFormat::Md);
+        assert_eq!(foo.body.trim(), "MD body.");
+        assert_eq!(bar.format, AgentFileFormat::Json);
+        assert_eq!(bar.body, "");
+        assert_eq!(
+            bar.frontmatter.get("description").and_then(|v| v.as_str()),
+            Some("json agent")
+        );
+    }
+
+    #[test]
+    fn list_agent_files_surfaces_md_and_json_with_same_name_as_separate_rows() {
+        let dir = TempDir::new().unwrap();
+        write_initial_agent(&dir, "foo", "---\ndescription: md\n---\nMD body.\n");
+        let json_path = agent_json_file(&dir, "foo");
+        fs::create_dir_all(json_path.parent().unwrap()).unwrap();
+        fs::write(&json_path, "{\"description\": \"json\"}\n").unwrap();
+
+        let agents = list_agent_files(
+            ConfigTarget::Project,
+            Some(&dir.path().to_path_buf()),
+            &project_roots(&dir),
+        )
+        .unwrap();
+        // Both rows are returned; the frontend is responsible for surfacing
+        // the conflict to the user.
+        assert_eq!(agents.len(), 2);
+        let formats: std::collections::HashSet<_> = agents.iter().map(|a| a.format).collect();
+        assert!(formats.contains(&AgentFileFormat::Md));
+        assert!(formats.contains(&AgentFileFormat::Json));
+        for a in &agents {
+            assert_eq!(a.name, "foo");
+        }
+    }
+
+    #[test]
+    fn write_json_agent_with_non_object_top_level_is_rejected() {
+        let dir = TempDir::new().unwrap();
+        let path = agent_json_file(&dir, "broken");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let err =
+            write_agent_file(path, &json!([1, 2, 3]), "", None, &project_roots(&dir)).unwrap_err();
+        assert!(matches!(err, DefinitionsError::Frontmatter { .. }));
+    }
+
+    #[test]
+    fn write_json_agent_rejects_non_empty_body() {
+        let dir = TempDir::new().unwrap();
+        let path = agent_json_file(&dir, "review");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let err = write_agent_file(
+            path,
+            &json!({ "description": "x" }),
+            "this body is invalid for json",
+            None,
+            &project_roots(&dir),
+        )
+        .unwrap_err();
+        match err {
+            DefinitionsError::Frontmatter { message, .. } => {
+                assert!(message.contains("no separate body"));
+            }
+            other => panic!("expected Frontmatter error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn write_json_agent_with_stale_revision_returns_conflict() {
+        let dir = TempDir::new().unwrap();
+        let path = agent_json_file(&dir, "review");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write_agent_file(
+            path.clone(),
+            &json!({"description": "v1"}),
+            "",
+            None,
+            &project_roots(&dir),
+        )
+        .unwrap();
+        let err = write_agent_file(
+            path,
+            &json!({"description": "v2"}),
+            "",
+            Some("not-the-real-revision".into()),
+            &project_roots(&dir),
+        )
+        .unwrap_err();
+        assert!(matches!(err, DefinitionsError::RevisionConflict { .. }));
+    }
+
+    #[test]
+    fn write_json_agent_creates_backup_on_overwrite() {
+        let dir = TempDir::new().unwrap();
+        let path = agent_json_file(&dir, "review");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write_agent_file(
+            path.clone(),
+            &json!({"description": "v1"}),
+            "",
+            None,
+            &project_roots(&dir),
+        )
+        .unwrap();
+        let revision = read_agent_file(path.clone(), &project_roots(&dir))
+            .unwrap()
+            .revision;
+        let result = write_agent_file(
+            path.clone(),
+            &json!({"description": "v2"}),
+            "",
+            revision,
+            &project_roots(&dir),
+        )
+        .unwrap();
+        let backup = result.backup_path.expect("backup should exist");
+        assert!(backup.exists());
+        // The backup retains the original `.json` extension (with `.bak`
+        // suffix) so it's obvious which format the original used.
+        assert!(backup
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.ends_with(".json.bak"))
+            .unwrap_or(false));
+        assert!(fs::read_to_string(&backup).unwrap().contains("v1"));
+    }
+
+    #[test]
+    fn delete_json_agent_removes_file() {
+        let dir = TempDir::new().unwrap();
+        let path = agent_json_file(&dir, "review");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write_agent_file(
+            path.clone(),
+            &json!({"description": "v1"}),
+            "",
+            None,
+            &project_roots(&dir),
+        )
+        .unwrap();
+        delete_agent_file(path.clone(), &project_roots(&dir)).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn ensure_allowed_command_file_rejects_json_extension() {
+        // Commands are Markdown-only. A `.opencode/command/foo.json` path
+        // must be rejected so we don't half-implement an undocumented
+        // variant. (See the OpenCode docs at https://opencode.ai/docs/commands/
+        // — only `.md` is mentioned.)
+        let dir = TempDir::new().unwrap();
+        let path = command_dir(&dir).join("foo.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let err = ensure_allowed_command_file(&path, &project_roots(&dir)).unwrap_err();
+        match err {
+            DefinitionsError::PathNotAllowed { reason, .. } => {
+                assert!(reason.contains(".md"));
+            }
+            other => panic!("expected PathNotAllowed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn read_md_agent_reports_md_format() {
+        let dir = TempDir::new().unwrap();
+        let path = write_initial_agent(&dir, "review", "---\ndescription: r\n---\nbody\n");
+        let loaded = read_agent_file(path, &project_roots(&dir)).unwrap();
+        assert_eq!(loaded.format, AgentFileFormat::Md);
     }
 }

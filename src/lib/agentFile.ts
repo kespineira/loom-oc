@@ -75,3 +75,10 @@ export function previewAgentFileText(frontmatter: Record<string, unknown>, body:
   }
   return out;
 }
+
+/** Render a JSON-format agent file for diff preview. The backend uses
+ *  pretty-printed JSON with a trailing newline; we mirror that here so
+ *  the diff stays close to what actually lands on disk. */
+export function previewAgentJsonFileText(frontmatter: Record<string, unknown>): string {
+  return `${JSON.stringify(frontmatter, null, 2)}\n`;
+}

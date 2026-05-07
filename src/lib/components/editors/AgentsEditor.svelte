@@ -4,6 +4,7 @@
   import { SvelteSet, SvelteMap } from "svelte/reactivity";
   import type { OpenCodeConfig } from "$lib/schema/opencode";
   import { agentFiles, type PendingAgentFileChange } from "$lib/stores/agentFiles.svelte";
+  import type { AgentFileFormat } from "$lib/tauri/commands";
 
   type Props = {
     config: OpenCodeConfig;
@@ -34,6 +35,9 @@
   type FileOrigin = {
     kind: "file";
     path: string;
+    /** Discriminator: `md` agents have a separate `body` field (the
+     *  prompt); `json` agents store the prompt inside `frontmatter`. */
+    format: AgentFileFormat;
     baseRevision: string | null;
     baseRaw: string;
   };
@@ -74,6 +78,7 @@
         origin: {
           kind: "file",
           path: change.path,
+          format: change.format,
           baseRevision: change.baseRevision,
           baseRaw: change.baseRaw,
         },
@@ -89,6 +94,7 @@
         origin: {
           kind: "file",
           path: agent.path,
+          format: agent.format,
           baseRevision: agent.revision,
           baseRaw: agent.raw,
         },
@@ -167,14 +173,16 @@
     expanded.add(`json:${name}`);
   }
 
-  function addAgentToFile(name: string) {
+  function addAgentToFile(name: string, format: AgentFileFormat) {
     if (!fileScopeRoot) return;
     const baseDir = fileScopeKind === "global" ? `${fileScopeRoot}/agent` : `${fileScopeRoot}/.opencode/agent`;
-    const path = `${baseDir}/${name}.md`;
+    const ext = format === "json" ? "json" : "md";
+    const path = `${baseDir}/${name}.${ext}`;
     const change: PendingAgentFileChange = {
       action: "create",
       path,
       name,
+      format,
       frontmatter: sanitize({ mode: newAgentMode || undefined }) as Record<string, unknown>,
       body: "",
       baseRevision: null,
@@ -193,14 +201,17 @@
     showAddDialog = true;
   }
 
-  function chooseAddDestination(destination: "json" | "file") {
+  type AddDestination = "json" | "file-md" | "file-json";
+
+  function chooseAddDestination(destination: AddDestination) {
     const name = newAgentName.trim().toLowerCase();
     if (!name) {
       showAddDialog = false;
       return;
     }
     if (destination === "json") addAgentToJson(name);
-    else addAgentToFile(name);
+    else if (destination === "file-md") addAgentToFile(name, "md");
+    else addAgentToFile(name, "json");
     showAddDialog = false;
     newAgentName = "";
     newAgentMode = "";
@@ -229,11 +240,13 @@
     const baseRaw = existing?.baseRaw ?? agent.origin.baseRaw;
     const isCreate = existing?.action === "create" || agent.origin.baseRevision === null;
     const nextEntry = sanitize({ ...agent.entry, ...(patch.entry ?? {}) }) as Record<string, unknown>;
-    const nextBody = patch.body ?? agent.body ?? "";
+    // JSON files have no separate body; ignore any body patch and force "".
+    const nextBody = agent.origin.format === "json" ? "" : (patch.body ?? agent.body ?? "");
     agentFiles.stage({
       action: isCreate ? "create" : "update",
       path: agent.origin.path,
       name: agent.name,
+      format: agent.origin.format,
       frontmatter: nextEntry,
       body: nextBody,
       baseRevision,
@@ -252,6 +265,7 @@
         action: "delete",
         path: agent.origin.path,
         name: agent.name,
+        format: agent.origin.format,
         baseRevision: loaded.revision,
         baseRaw: loaded.raw,
       });
@@ -278,9 +292,18 @@
     else stageFileEdit(agent, { entry: patch });
   }
 
-  function dispatchBodyEdit(agent: MergedAgent, body: string) {
-    if (agent.origin.kind === "json") updateJsonAgent(agent.name, { prompt: body });
-    else stageFileEdit(agent, { body });
+  /** Edit the prompt for an agent. For JSON-origin sources (both
+   *  `agent.<name>` inside opencode.json and `.opencode/agent/<name>.json`)
+   *  the prompt is a frontmatter/JSON field; only Markdown agent files
+   *  store it in a separate body block. */
+  function dispatchPromptEdit(agent: MergedAgent, prompt: string) {
+    if (agent.origin.kind === "json") {
+      updateJsonAgent(agent.name, { prompt });
+    } else if (agent.origin.format === "json") {
+      stageFileEdit(agent, { entry: { prompt } });
+    } else {
+      stageFileEdit(agent, { body: prompt });
+    }
   }
 
   function dispatchRemove(agent: MergedAgent) {
@@ -318,7 +341,11 @@
 
   <div class="agents__list">
     {#each merged as agent (agent.key)}
-      {@const promptValue = agent.origin.kind === "file" ? (agent.body ?? "") : asString(agent.entry.prompt)}
+      {@const promptValue =
+        agent.origin.kind === "file" && agent.origin.format === "md"
+          ? (agent.body ?? "")
+          : asString(agent.entry.prompt)}
+      {@const isFileMd = agent.origin.kind === "file" && agent.origin.format === "md"}
       <div class="agent" class:agent--conflict={agent.conflictPartnerKey}>
         <button
           type="button"
@@ -334,6 +361,7 @@
             <Badge tone="info">in opencode.json</Badge>
           {:else}
             <Badge tone="accent">{fileBadgeLabel(agent)}</Badge>
+            <Badge tone="neutral">{agent.origin.format}</Badge>
           {/if}
           {#if agent.entry.mode}<Badge tone="neutral">{String(agent.entry.mode)}</Badge>{/if}
           {#if agent.entry.disable}<Badge tone="danger">disabled</Badge>{/if}
@@ -454,14 +482,14 @@
             </div>
             <div class="field">
               <label for={`${agent.key}-prompt`}>
-                {agent.origin.kind === "file" ? "Prompt (file body)" : "Prompt"}
+                {isFileMd ? "Prompt (file body)" : "Prompt"}
               </label>
               <Textarea
                 id={`${agent.key}-prompt`}
                 value={promptValue}
                 mono
                 rows={8}
-                oninput={(event) => dispatchBodyEdit(agent, (event.currentTarget as HTMLTextAreaElement).value)}
+                oninput={(event) => dispatchPromptEdit(agent, (event.currentTarget as HTMLTextAreaElement).value)}
                 placeholder="Agent system prompt"
               />
             </div>
@@ -493,7 +521,7 @@
 <Modal
   open={showAddDialog}
   title="Where should the new agent live?"
-  description="OpenCode supports both inline JSON and standalone Markdown files. Pick one."
+  description="OpenCode supports inline JSON in opencode.json, a standalone Markdown file, or a standalone JSON file. Pick one."
   onClose={() => (showAddDialog = false)}
 >
   <div class="add-agent__choices">
@@ -505,12 +533,28 @@
       type="button"
       class="add-agent__choice"
       disabled={!fileScopeRoot}
-      onclick={() => chooseAddDestination("file")}
+      onclick={() => chooseAddDestination("file-md")}
     >
-      <strong>New file at .opencode/agent/{newAgentName.trim().toLowerCase() || "name"}.md</strong>
+      <strong>New <code>.md</code> file at .opencode/agent/{newAgentName.trim().toLowerCase() || "name"}.md</strong>
       <small>
         {#if fileScopeRoot}
-          Creates a Markdown file with YAML frontmatter. Unknown keys are preserved.
+          Creates a Markdown file with YAML frontmatter. The system prompt is the file body. Unknown keys are preserved.
+        {:else}
+          Pick a project scope first to enable file-based agents.
+        {/if}
+      </small>
+    </button>
+    <button
+      type="button"
+      class="add-agent__choice"
+      disabled={!fileScopeRoot}
+      onclick={() => chooseAddDestination("file-json")}
+    >
+      <strong>New <code>.json</code> file at .opencode/agent/{newAgentName.trim().toLowerCase() || "name"}.json</strong>
+      <small>
+        {#if fileScopeRoot}
+          Creates a JSON file with the same shape as an entry in <code>agent.&lt;name&gt;</code>. The
+          <code>prompt</code> field lives inside the JSON object — no separate body.
         {:else}
           Pick a project scope first to enable file-based agents.
         {/if}
