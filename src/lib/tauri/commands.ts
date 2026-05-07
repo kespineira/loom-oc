@@ -41,9 +41,25 @@ export type AgentFile = {
    *  serde_yml on the backend so unknown keys are preserved. Always an
    *  object on read. */
   frontmatter: Record<string, unknown>;
-  /** Markdown body that follows the frontmatter delimiter. */
+  /** Markdown body that follows the frontmatter delimiter. For agent
+   *  files this is the system prompt. */
   body: string;
   /** Original file contents, used for diff display. */
+  raw: string;
+  revision: string | null;
+  mtime_ms: number | null;
+};
+
+/** A `.opencode/command[s]/<name>.md` file. Mirrors `AgentFile` shape so
+ *  the merge/diff/save-modal machinery can treat both uniformly. The
+ *  Markdown body becomes the `template` field of the command. */
+export type CommandFile = {
+  path: string;
+  name: string;
+  frontmatter: Record<string, unknown>;
+  /** Markdown body that follows the frontmatter delimiter. For command
+   *  files this maps to the `template` field of the command schema. */
+  body: string;
   raw: string;
   revision: string | null;
   mtime_ms: number | null;
@@ -121,4 +137,30 @@ export function writeAgentFile(
 
 export function deleteAgentFile(path: string): Promise<void> {
   return invoke<void>("delete_agent_file", { path });
+}
+
+export function listCommandFiles(target: ConfigTarget, cwd?: string): Promise<CommandFile[]> {
+  return invoke<CommandFile[]>("list_command_files", { target, cwd: cwd ?? null });
+}
+
+export function readCommandFile(path: string): Promise<CommandFile> {
+  return invoke<CommandFile>("read_command_file", { path });
+}
+
+export function writeCommandFile(
+  path: string,
+  frontmatter: Record<string, unknown>,
+  body: string,
+  expectedRevision: string | null,
+): Promise<WriteResult> {
+  return invoke<WriteResult>("write_command_file", {
+    path,
+    frontmatter,
+    body,
+    expectedRevision,
+  });
+}
+
+export function deleteCommandFile(path: string): Promise<void> {
+  return invoke<void>("delete_command_file", { path });
 }

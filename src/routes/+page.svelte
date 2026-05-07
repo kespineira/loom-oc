@@ -28,12 +28,16 @@
     listAgentFiles,
     writeAgentFile,
     deleteAgentFile,
+    listCommandFiles,
+    writeCommandFile,
+    deleteCommandFile,
     type ConfigPaths,
     type ConfigTarget,
     type ManagedProject,
   } from "$lib/tauri/commands";
   import { Badge, Button, Card, DiffViewer, Modal, SidebarNav, Toast } from "$lib/components/ui";
   import { agentFiles, type PendingAgentFileChange } from "$lib/stores/agentFiles.svelte";
+  import { commandFiles, type PendingCommandFileChange } from "$lib/stores/commandFiles.svelte";
   import { previewAgentFileText } from "$lib/agentFile";
   import { theme } from "$lib/stores/theme.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
@@ -88,6 +92,15 @@
         action: "create" | "update" | "delete";
         label: string;
         change: PendingAgentFileChange;
+      }
+    | {
+        kind: "command-file";
+        path: string;
+        beforeText: string;
+        afterText: string;
+        action: "create" | "update" | "delete";
+        label: string;
+        change: PendingCommandFileChange;
       };
 
   type PaletteAction = {
@@ -105,7 +118,23 @@
 
   const pendingChanges = $derived.by<PendingChange[]>(() => {
     const list: PendingChange[] = [];
-    // Agent files first so the JSON references files that already exist on disk.
+    // Command and agent files first so the JSON references files that
+    // already exist on disk. Within those, commands lead so anything that
+    // references commands (e.g. an agent file pointing at a slash command)
+    // sees them already present.
+    for (const change of commandFiles.pending.values()) {
+      const before = change.baseRaw;
+      const after = change.action === "delete" ? "" : previewAgentFileText(change.frontmatter, change.body);
+      list.push({
+        kind: "command-file",
+        path: change.path,
+        beforeText: before,
+        afterText: after,
+        action: change.action,
+        label: pathLabel(change.path),
+        change,
+      });
+    }
     for (const change of agentFiles.pending.values()) {
       const before = change.baseRaw;
       const after = change.action === "delete" ? "" : previewAgentFileText(change.frontmatter, change.body);
@@ -276,8 +305,8 @@
       undoStack = [];
       redoStack = [];
       showSaveConfirm = false;
-      // Load agent files for the active scope. Failures here are
-      // non-fatal — most projects won't have any.
+      // Load agent and command files for the active scope. Failures here
+      // are non-fatal — most projects won't have any.
       try {
         const files = await listAgentFiles(target, effectiveCwd);
         agentFiles.setLoaded(files);
@@ -285,6 +314,13 @@
         agentFiles.clear();
         // Surface only as a warning; the rest of the editor still works.
         toasts.warning("Couldn't list agent files", e instanceof Error ? e.message : String(e));
+      }
+      try {
+        const files = await listCommandFiles(target, effectiveCwd);
+        commandFiles.setLoaded(files);
+      } catch (e) {
+        commandFiles.clear();
+        toasts.warning("Couldn't list command files", e instanceof Error ? e.message : String(e));
       }
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -386,6 +422,14 @@
     return null;
   }
 
+  function validateCommandFile(change: PendingCommandFileChange): string | null {
+    if (change.action === "delete") return null;
+    if (change.frontmatter === null || typeof change.frontmatter !== "object" || Array.isArray(change.frontmatter)) {
+      return "Frontmatter must be a YAML mapping (object).";
+    }
+    return null;
+  }
+
   function requestSave() {
     if (!config || !paths || !isDirty) return;
     if (configIsDirty) {
@@ -403,6 +447,13 @@
       const err = validateAgentFile(change);
       if (err) {
         toasts.danger(`Invalid agent file ${change.name}`, err);
+        return;
+      }
+    }
+    for (const change of commandFiles.pending.values()) {
+      const err = validateCommandFile(change);
+      if (err) {
+        toasts.danger(`Invalid command file ${change.name}`, err);
         return;
       }
     }
@@ -424,9 +475,18 @@
     saving = true;
     let succeededFiles = 0;
     try {
-      // Step 1: agent files first, so the JSON references files that
-      // already exist on disk. Each failure aborts but does NOT roll back
-      // earlier writes — backups (.bak) remain on disk for recovery.
+      // Step 1: command files, then agent files, so the JSON ends up
+      // referencing files that already exist on disk. Each failure
+      // aborts but does NOT roll back earlier writes — backups (.bak)
+      // remain on disk for recovery.
+      for (const change of commandFiles.pending.values()) {
+        if (change.action === "delete") {
+          await deleteCommandFile(change.path);
+        } else {
+          await writeCommandFile(change.path, change.frontmatter, change.body, change.baseRevision);
+        }
+        succeededFiles++;
+      }
       for (const change of agentFiles.pending.values()) {
         if (change.action === "delete") {
           await deleteAgentFile(change.path);
@@ -448,16 +508,22 @@
         toasts.success("Config saved", result.path);
       } else if (succeededFiles > 0) {
         toasts.success(
-          `${succeededFiles} agent file${succeededFiles === 1 ? "" : "s"} saved`,
+          `${succeededFiles} definition file${succeededFiles === 1 ? "" : "s"} saved`,
           "opencode.json was unchanged.",
         );
       }
-      // Reload agent files so revisions stay fresh.
+      // Reload agent and command files so revisions stay fresh.
       try {
         const files = await listAgentFiles(activeTarget, effectiveCwd);
         agentFiles.setLoaded(files);
       } catch {
         agentFiles.clear();
+      }
+      try {
+        const files = await listCommandFiles(activeTarget, effectiveCwd);
+        commandFiles.setLoaded(files);
+      } catch {
+        commandFiles.clear();
       }
       showSaveConfirm = false;
       validationIssues = [];
@@ -746,7 +812,7 @@
           {:else if activeTab === "permissions"}
             <PermissionsEditor {config} onChange={updateConfig} />
           {:else if activeTab === "commands"}
-            <CommandsEditor {config} onChange={updateConfig} />
+            <CommandsEditor {config} onChange={updateConfig} {fileScopeRoot} fileScopeKind={activeTarget} />
           {:else if activeTab === "plugins"}
             <PluginsEditor {config} onChange={updateConfig} />
           {/if}
