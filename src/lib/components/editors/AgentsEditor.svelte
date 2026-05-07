@@ -1,12 +1,19 @@
 <script lang="ts">
-  import { Badge, Button, NumberInput, Select, Textarea, TextInput, Toggle } from "$lib/components/ui";
-  import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { Badge, Button, Modal, NumberInput, Select, Textarea, TextInput, Toggle } from "$lib/components/ui";
+  import { ChevronDown, ChevronRight, Plus, Trash2, AlertTriangle } from "lucide-svelte";
+  import { SvelteSet, SvelteMap } from "svelte/reactivity";
   import type { OpenCodeConfig } from "$lib/schema/opencode";
+  import { agentFiles, type PendingAgentFileChange } from "$lib/stores/agentFiles.svelte";
 
   type Props = {
     config: OpenCodeConfig;
     onChange: (config: OpenCodeConfig) => void;
+    /** Used to construct the file path for newly-created file-origin
+     *  agents. When absent, the "new file" option is disabled. */
+    fileScopeRoot?: string | null;
+    /** "global" places new files under `<XDG>/opencode/agent/<name>.md`,
+     *  "project" places them under `<scopeRoot>/.opencode/agent/<name>.md`. */
+    fileScopeKind?: "global" | "project";
   };
 
   type AgentEntry = Record<string, unknown> & {
@@ -23,20 +30,120 @@
     top_p?: number;
   };
 
-  let { config, onChange }: Props = $props();
+  type JsonOrigin = { kind: "json" };
+  type FileOrigin = {
+    kind: "file";
+    path: string;
+    baseRevision: string | null;
+    baseRaw: string;
+  };
 
-  const agents = $derived(
+  type MergedAgent = {
+    /** Stable list key. For json: name; for file: full path. */
+    key: string;
+    name: string;
+    origin: JsonOrigin | FileOrigin;
+    entry: AgentEntry;
+    body?: string;
+    /** Set when the same agent name exists in both opencode.json and a
+     *  file (after the merge). */
+    conflictPartnerKey?: string;
+  };
+
+  let { config, onChange, fileScopeRoot = null, fileScopeKind = "global" }: Props = $props();
+
+  // -- JSON source -----------------------------------------------------------
+  const jsonAgents = $derived(
     config.agent
       ? Object.entries(config.agent as Record<string, AgentEntry>).map(([name, entry]) => ({ name, entry }))
       : [],
   );
 
-  const agentNames = $derived(agents.map((agent) => agent.name));
+  // -- File source (loaded + pending overlay) -------------------------------
+  const fileAgents = $derived.by<MergedAgent[]>(() => {
+    const out: MergedAgent[] = [];
+    const claimed = new SvelteSet<string>();
+    // Pending changes (create/update/delete) take precedence and reflect
+    // the in-memory edit state.
+    for (const change of agentFiles.pending.values()) {
+      claimed.add(change.path);
+      if (change.action === "delete") continue;
+      out.push({
+        key: change.path,
+        name: change.name,
+        origin: {
+          kind: "file",
+          path: change.path,
+          baseRevision: change.baseRevision,
+          baseRaw: change.baseRaw,
+        },
+        entry: change.frontmatter as AgentEntry,
+        body: change.body,
+      });
+    }
+    for (const agent of agentFiles.loaded) {
+      if (claimed.has(agent.path)) continue;
+      out.push({
+        key: agent.path,
+        name: agent.name,
+        origin: {
+          kind: "file",
+          path: agent.path,
+          baseRevision: agent.revision,
+          baseRaw: agent.raw,
+        },
+        entry: (agent.frontmatter as AgentEntry) ?? {},
+        body: agent.body,
+      });
+    }
+    return out;
+  });
+
+  const merged = $derived.by<MergedAgent[]>(() => {
+    const list: MergedAgent[] = [
+      ...jsonAgents.map(({ name, entry }) => ({
+        key: `json:${name}`,
+        name,
+        origin: { kind: "json" } as JsonOrigin,
+        entry,
+      })),
+      ...fileAgents,
+    ];
+    // Mark conflicts: same name appears in both sources.
+    const byName = new SvelteMap<string, MergedAgent[]>();
+    for (const agent of list) {
+      const existing = byName.get(agent.name);
+      if (existing) existing.push(agent);
+      else byName.set(agent.name, [agent]);
+    }
+    for (const partners of byName.values()) {
+      if (partners.length < 2) continue;
+      // Pair each conflicting agent with its "other" partner key.
+      for (const a of partners) {
+        const other = partners.find((p) => p.key !== a.key);
+        if (other) a.conflictPartnerKey = other.key;
+      }
+    }
+    list.sort((a, b) => {
+      if (a.name === b.name) {
+        // Stable order: JSON first, then files.
+        if (a.origin.kind === b.origin.kind) return a.key.localeCompare(b.key);
+        return a.origin.kind === "json" ? -1 : 1;
+      }
+      return a.name.localeCompare(b.name);
+    });
+    return list;
+  });
+
+  const agentNames = $derived(merged.map((agent) => agent.name));
+
   const expanded = new SvelteSet<string>();
   let newAgentName = $state("");
   let newAgentMode = $state<"" | "primary" | "subagent" | "all">("");
+  let showAddDialog = $state(false);
 
-  function commit(nextAgents: Record<string, AgentEntry>, nextDefaultAgent = config.default_agent) {
+  // -- JSON-source mutations -------------------------------------------------
+  function commitJson(nextAgents: Record<string, AgentEntry>, nextDefaultAgent = config.default_agent) {
     onChange({
       ...config,
       agent: Object.keys(nextAgents).length ? (nextAgents as OpenCodeConfig["agent"]) : undefined,
@@ -52,39 +159,144 @@
     return next;
   }
 
-  function addAgent() {
+  function addAgentToJson(name: string) {
+    commitJson({
+      ...((config.agent as Record<string, AgentEntry> | undefined) ?? {}),
+      [name]: sanitize({ mode: newAgentMode || undefined }),
+    });
+    expanded.add(`json:${name}`);
+  }
+
+  function addAgentToFile(name: string) {
+    if (!fileScopeRoot) return;
+    const baseDir = fileScopeKind === "global" ? `${fileScopeRoot}/agent` : `${fileScopeRoot}/.opencode/agent`;
+    const path = `${baseDir}/${name}.md`;
+    const change: PendingAgentFileChange = {
+      action: "create",
+      path,
+      name,
+      frontmatter: sanitize({ mode: newAgentMode || undefined }) as Record<string, unknown>,
+      body: "",
+      baseRevision: null,
+      baseRaw: "",
+    };
+    agentFiles.stage(change);
+    expanded.add(path);
+  }
+
+  function openAddAgent() {
     const name = newAgentName.trim().toLowerCase();
     if (!name || agentNames.includes(name)) {
       newAgentName = "";
       return;
     }
-    commit({
-      ...((config.agent as Record<string, AgentEntry> | undefined) ?? {}),
-      [name]: sanitize({ mode: newAgentMode || undefined }),
-    });
-    expanded.add(name);
+    showAddDialog = true;
+  }
+
+  function chooseAddDestination(destination: "json" | "file") {
+    const name = newAgentName.trim().toLowerCase();
+    if (!name) {
+      showAddDialog = false;
+      return;
+    }
+    if (destination === "json") addAgentToJson(name);
+    else addAgentToFile(name);
+    showAddDialog = false;
     newAgentName = "";
     newAgentMode = "";
   }
 
-  function removeAgent(name: string) {
+  function removeJsonAgent(name: string) {
     const { [name]: _removed, ...nextAgents } = (config.agent as Record<string, AgentEntry> | undefined) ?? {};
     const nextDefault = config.default_agent === name ? undefined : config.default_agent;
-    commit(nextAgents, nextDefault);
-    expanded.delete(name);
+    commitJson(nextAgents, nextDefault);
+    expanded.delete(`json:${name}`);
   }
 
-  function updateAgent(name: string, patch: Partial<AgentEntry>) {
+  function updateJsonAgent(name: string, patch: Partial<AgentEntry>) {
     const current = ((config.agent as Record<string, AgentEntry> | undefined) ?? {})[name] ?? {};
-    commit({
+    commitJson({
       ...((config.agent as Record<string, AgentEntry> | undefined) ?? {}),
       [name]: sanitize({ ...current, ...patch }),
     });
   }
 
-  function toggle(name: string) {
-    if (expanded.has(name)) expanded.delete(name);
-    else expanded.add(name);
+  // -- File-source mutations -------------------------------------------------
+  function stageFileEdit(agent: MergedAgent, patch: { entry?: Partial<AgentEntry>; body?: string }) {
+    if (agent.origin.kind !== "file") return;
+    const existing = agentFiles.pending.get(agent.origin.path);
+    const baseRevision = existing?.baseRevision ?? agent.origin.baseRevision;
+    const baseRaw = existing?.baseRaw ?? agent.origin.baseRaw;
+    const isCreate = existing?.action === "create" || agent.origin.baseRevision === null;
+    const nextEntry = sanitize({ ...agent.entry, ...(patch.entry ?? {}) }) as Record<string, unknown>;
+    const nextBody = patch.body ?? agent.body ?? "";
+    agentFiles.stage({
+      action: isCreate ? "create" : "update",
+      path: agent.origin.path,
+      name: agent.name,
+      frontmatter: nextEntry,
+      body: nextBody,
+      baseRevision,
+      baseRaw,
+    });
+  }
+
+  function removeFileAgent(agent: MergedAgent) {
+    if (agent.origin.kind !== "file") return;
+    const loaded = agentFiles.findLoaded(agent.origin.path);
+    if (!loaded) {
+      // Pure pending create — discard it locally without staging a delete.
+      agentFiles.unstage(agent.origin.path);
+    } else {
+      agentFiles.stage({
+        action: "delete",
+        path: agent.origin.path,
+        name: agent.name,
+        baseRevision: loaded.revision,
+        baseRaw: loaded.raw,
+      });
+    }
+    expanded.delete(agent.origin.path);
+  }
+
+  function asString(value: unknown): string {
+    return typeof value === "string" ? value : "";
+  }
+  function asNumber(value: unknown): number | null {
+    return typeof value === "number" ? value : null;
+  }
+  function asBool(value: unknown): boolean {
+    return value === true;
+  }
+  function asMode(value: unknown): AgentEntry["mode"] | "" {
+    if (value === "primary" || value === "subagent" || value === "all") return value;
+    return "";
+  }
+
+  function dispatchEdit(agent: MergedAgent, patch: Partial<AgentEntry>) {
+    if (agent.origin.kind === "json") updateJsonAgent(agent.name, patch);
+    else stageFileEdit(agent, { entry: patch });
+  }
+
+  function dispatchBodyEdit(agent: MergedAgent, body: string) {
+    if (agent.origin.kind === "json") updateJsonAgent(agent.name, { prompt: body });
+    else stageFileEdit(agent, { body });
+  }
+
+  function dispatchRemove(agent: MergedAgent) {
+    if (agent.origin.kind === "json") removeJsonAgent(agent.name);
+    else removeFileAgent(agent);
+  }
+
+  function toggle(key: string) {
+    if (expanded.has(key)) expanded.delete(key);
+    else expanded.add(key);
+  }
+
+  function fileBadgeLabel(agent: MergedAgent): string {
+    if (agent.origin.kind !== "file") return "";
+    const segments = agent.origin.path.split("/");
+    return segments[segments.length - 1] ?? agent.origin.path;
   }
 </script>
 
@@ -95,9 +307,9 @@
       id="default-agent"
       value={config.default_agent ?? ""}
       placeholder="No default agent"
-      options={agentNames.map((name) => ({ value: name, label: name }))}
+      options={Array.from(new Set(agentNames)).map((name) => ({ value: name, label: name }))}
       onchange={(event) =>
-        commit(
+        commitJson(
           (config.agent as Record<string, AgentEntry> | undefined) ?? {},
           (event.currentTarget as HTMLSelectElement).value,
         )}
@@ -105,57 +317,75 @@
   </div>
 
   <div class="agents__list">
-    {#each agents as agent (agent.name)}
-      <div class="agent">
+    {#each merged as agent (agent.key)}
+      {@const promptValue = agent.origin.kind === "file" ? (agent.body ?? "") : asString(agent.entry.prompt)}
+      <div class="agent" class:agent--conflict={agent.conflictPartnerKey}>
         <button
           type="button"
           class="agent__header"
-          aria-expanded={expanded.has(agent.name)}
-          onclick={() => toggle(agent.name)}
+          aria-expanded={expanded.has(agent.key)}
+          onclick={() => toggle(agent.key)}
         >
           <span class="agent__toggle" aria-hidden="true">
-            {#if expanded.has(agent.name)}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
+            {#if expanded.has(agent.key)}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
           </span>
           <span class="agent__name">{agent.name}</span>
-          {#if agent.entry.mode}<Badge tone="neutral">{agent.entry.mode}</Badge>{/if}
+          {#if agent.origin.kind === "json"}
+            <Badge tone="info">in opencode.json</Badge>
+          {:else}
+            <Badge tone="accent">{fileBadgeLabel(agent)}</Badge>
+          {/if}
+          {#if agent.entry.mode}<Badge tone="neutral">{String(agent.entry.mode)}</Badge>{/if}
           {#if agent.entry.disable}<Badge tone="danger">disabled</Badge>{/if}
+          {#if agent.conflictPartnerKey}
+            <Badge tone="warning">
+              <AlertTriangle size={12} aria-hidden="true" />
+              conflict
+            </Badge>
+          {/if}
         </button>
 
-        {#if expanded.has(agent.name)}
+        {#if expanded.has(agent.key)}
           <div class="agent__body">
+            {#if agent.conflictPartnerKey}
+              <p class="agent__conflict-note">
+                Another agent named <strong>{agent.name}</strong> is defined in
+                {agent.origin.kind === "json" ? "a file under .opencode/agent/" : "opencode.json"}. OpenCode will pick
+                one at runtime — keep only one to avoid surprises.
+              </p>
+            {/if}
+
             <div class="agent__actions">
-              <Button variant="ghost" size="sm" onclick={() => removeAgent(agent.name)}>
+              <Button variant="ghost" size="sm" onclick={() => dispatchRemove(agent)}>
                 <Trash2 size={14} />
-                Remove agent
+                {agent.origin.kind === "json" ? "Remove agent" : "Delete file"}
               </Button>
             </div>
 
             <div class="grid">
               <div class="field">
-                <label for={`${agent.name}-model`}>Model</label>
+                <label for={`${agent.key}-model`}>Model</label>
                 <TextInput
-                  id={`${agent.name}-model`}
-                  value={agent.entry.model ?? ""}
-                  oninput={(event) =>
-                    updateAgent(agent.name, { model: (event.currentTarget as HTMLInputElement).value })}
+                  id={`${agent.key}-model`}
+                  value={asString(agent.entry.model)}
+                  oninput={(event) => dispatchEdit(agent, { model: (event.currentTarget as HTMLInputElement).value })}
                   placeholder="anthropic/claude-sonnet-4-5"
                 />
               </div>
               <div class="field">
-                <label for={`${agent.name}-variant`}>Variant</label>
+                <label for={`${agent.key}-variant`}>Variant</label>
                 <TextInput
-                  id={`${agent.name}-variant`}
-                  value={agent.entry.variant ?? ""}
-                  oninput={(event) =>
-                    updateAgent(agent.name, { variant: (event.currentTarget as HTMLInputElement).value })}
+                  id={`${agent.key}-variant`}
+                  value={asString(agent.entry.variant)}
+                  oninput={(event) => dispatchEdit(agent, { variant: (event.currentTarget as HTMLInputElement).value })}
                   placeholder="thinking"
                 />
               </div>
               <div class="field">
-                <label for={`${agent.name}-mode`}>Mode</label>
+                <label for={`${agent.key}-mode`}>Mode</label>
                 <Select
-                  id={`${agent.name}-mode`}
-                  value={agent.entry.mode ?? ""}
+                  id={`${agent.key}-mode`}
+                  value={asMode(agent.entry.mode)}
                   placeholder="Unset"
                   options={[
                     { value: "primary", label: "primary" },
@@ -163,75 +393,75 @@
                     { value: "all", label: "all" },
                   ]}
                   onchange={(event) =>
-                    updateAgent(agent.name, {
+                    dispatchEdit(agent, {
                       mode: (event.currentTarget as HTMLSelectElement).value as AgentEntry["mode"],
                     })}
                 />
               </div>
               <div class="field">
-                <label for={`${agent.name}-color`}>Color</label>
+                <label for={`${agent.key}-color`}>Color</label>
                 <TextInput
-                  id={`${agent.name}-color`}
-                  value={agent.entry.color ?? ""}
-                  oninput={(event) =>
-                    updateAgent(agent.name, { color: (event.currentTarget as HTMLInputElement).value })}
+                  id={`${agent.key}-color`}
+                  value={asString(agent.entry.color)}
+                  oninput={(event) => dispatchEdit(agent, { color: (event.currentTarget as HTMLInputElement).value })}
                   placeholder="blue or #4f46e5"
                 />
               </div>
               <div class="field">
-                <label for={`${agent.name}-steps`}>Steps</label>
+                <label for={`${agent.key}-steps`}>Steps</label>
                 <NumberInput
-                  id={`${agent.name}-steps`}
-                  value={agent.entry.steps ?? null}
+                  id={`${agent.key}-steps`}
+                  value={asNumber(agent.entry.steps)}
                   min={1}
-                  onValueChange={(value) => updateAgent(agent.name, { steps: value ?? undefined })}
+                  onValueChange={(value) => dispatchEdit(agent, { steps: value ?? undefined })}
                 />
               </div>
               <div class="field">
-                <label for={`${agent.name}-temperature`}>Temperature</label>
+                <label for={`${agent.key}-temperature`}>Temperature</label>
                 <NumberInput
-                  id={`${agent.name}-temperature`}
-                  value={agent.entry.temperature ?? null}
+                  id={`${agent.key}-temperature`}
+                  value={asNumber(agent.entry.temperature)}
                   min={0}
                   max={2}
                   step={0.1}
-                  onValueChange={(value) => updateAgent(agent.name, { temperature: value ?? undefined })}
+                  onValueChange={(value) => dispatchEdit(agent, { temperature: value ?? undefined })}
                 />
               </div>
               <div class="field field--inline">
                 <span class="field__label">Disabled</span>
                 <Toggle
-                  checked={agent.entry.disable ?? false}
-                  onCheckedChange={(checked) => updateAgent(agent.name, { disable: checked })}
+                  checked={asBool(agent.entry.disable)}
+                  onCheckedChange={(checked) => dispatchEdit(agent, { disable: checked })}
                 />
               </div>
               <div class="field field--inline">
                 <span class="field__label">Hidden</span>
                 <Toggle
-                  checked={agent.entry.hidden ?? false}
-                  onCheckedChange={(checked) => updateAgent(agent.name, { hidden: checked })}
+                  checked={asBool(agent.entry.hidden)}
+                  onCheckedChange={(checked) => dispatchEdit(agent, { hidden: checked })}
                 />
               </div>
             </div>
 
             <div class="field">
-              <label for={`${agent.name}-description`}>Description</label>
+              <label for={`${agent.key}-description`}>Description</label>
               <TextInput
-                id={`${agent.name}-description`}
-                value={agent.entry.description ?? ""}
+                id={`${agent.key}-description`}
+                value={asString(agent.entry.description)}
                 oninput={(event) =>
-                  updateAgent(agent.name, { description: (event.currentTarget as HTMLInputElement).value })}
+                  dispatchEdit(agent, { description: (event.currentTarget as HTMLInputElement).value })}
               />
             </div>
             <div class="field">
-              <label for={`${agent.name}-prompt`}>Prompt</label>
+              <label for={`${agent.key}-prompt`}>
+                {agent.origin.kind === "file" ? "Prompt (file body)" : "Prompt"}
+              </label>
               <Textarea
-                id={`${agent.name}-prompt`}
-                value={agent.entry.prompt ?? ""}
+                id={`${agent.key}-prompt`}
+                value={promptValue}
                 mono
                 rows={8}
-                oninput={(event) =>
-                  updateAgent(agent.name, { prompt: (event.currentTarget as HTMLTextAreaElement).value })}
+                oninput={(event) => dispatchBodyEdit(agent, (event.currentTarget as HTMLTextAreaElement).value)}
                 placeholder="Agent system prompt"
               />
             </div>
@@ -245,7 +475,7 @@
     <TextInput
       bind:value={newAgentName}
       placeholder="Agent name"
-      onkeydown={(event) => event.key === "Enter" && addAgent()}
+      onkeydown={(event) => event.key === "Enter" && openAddAgent()}
     />
     <Select
       bind:value={newAgentMode}
@@ -256,9 +486,41 @@
         { value: "all", label: "all" },
       ]}
     />
-    <Button variant="secondary" size="sm" onclick={addAgent}><Plus size={14} />Add agent</Button>
+    <Button variant="secondary" size="sm" onclick={openAddAgent}><Plus size={14} />Add agent</Button>
   </div>
 </div>
+
+<Modal
+  open={showAddDialog}
+  title="Where should the new agent live?"
+  description="OpenCode supports both inline JSON and standalone Markdown files. Pick one."
+  onClose={() => (showAddDialog = false)}
+>
+  <div class="add-agent__choices">
+    <button type="button" class="add-agent__choice" onclick={() => chooseAddDestination("json")}>
+      <strong>Inside opencode.json</strong>
+      <small>Adds <code>agent.{newAgentName.trim().toLowerCase() || "name"}</code> to the active config.</small>
+    </button>
+    <button
+      type="button"
+      class="add-agent__choice"
+      disabled={!fileScopeRoot}
+      onclick={() => chooseAddDestination("file")}
+    >
+      <strong>New file at .opencode/agent/{newAgentName.trim().toLowerCase() || "name"}.md</strong>
+      <small>
+        {#if fileScopeRoot}
+          Creates a Markdown file with YAML frontmatter. Unknown keys are preserved.
+        {:else}
+          Pick a project scope first to enable file-based agents.
+        {/if}
+      </small>
+    </button>
+  </div>
+  {#snippet actions()}
+    <Button variant="secondary" onclick={() => (showAddDialog = false)}>Cancel</Button>
+  {/snippet}
+</Modal>
 
 <style>
   .agents,
@@ -274,6 +536,10 @@
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
     overflow: hidden;
+  }
+
+  .agent--conflict {
+    border-color: color-mix(in oklab, var(--warning) 50%, var(--border-subtle));
   }
 
   .agent__header {
@@ -309,6 +575,16 @@
   .agent__body {
     padding: var(--space-3);
     border-top: 1px solid var(--border-subtle);
+  }
+
+  .agent__conflict-note {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    background: var(--warning-muted);
+    border: 1px solid color-mix(in oklab, var(--warning) 30%, var(--border-subtle));
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: var(--text-sm);
   }
 
   .agent__actions {
@@ -350,5 +626,48 @@
 
   .add-agent > :global(*) {
     flex: 1;
+  }
+
+  .add-agent__choices {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .add-agent__choice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-4);
+    background: var(--bg-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .add-agent__choice:hover:not(:disabled) {
+    background: var(--bg-3);
+    border-color: var(--border-strong);
+  }
+
+  .add-agent__choice:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .add-agent__choice strong {
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+
+  .add-agent__choice small {
+    color: var(--text-tertiary);
+    font-size: var(--text-xs);
+  }
+
+  .add-agent__choice code {
+    font-family: var(--font-mono);
   }
 </style>

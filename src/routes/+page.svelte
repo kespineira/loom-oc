@@ -25,11 +25,16 @@
     removeProject,
     touchProject,
     pickProjectDir,
+    listAgentFiles,
+    writeAgentFile,
+    deleteAgentFile,
     type ConfigPaths,
     type ConfigTarget,
     type ManagedProject,
   } from "$lib/tauri/commands";
   import { Badge, Button, Card, DiffViewer, Modal, SidebarNav, Toast } from "$lib/components/ui";
+  import { agentFiles, type PendingAgentFileChange } from "$lib/stores/agentFiles.svelte";
+  import { previewAgentFileText } from "$lib/agentFile";
   import { theme } from "$lib/stores/theme.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
   import { validateConfig, type ValidationIssue } from "$lib/schema/validate";
@@ -63,7 +68,27 @@
   let projects = $state<ManagedProject[]>([]);
   let activeProject = $state<ManagedProject | null>(null);
   let scopeMenuOpen = $state(false);
+  let activeDiffTab = $state(0);
   const ACTIVE_PROJECT_KEY = "loom:active-project";
+
+  type PendingChange =
+    | {
+        kind: "config";
+        path: string;
+        beforeText: string;
+        afterText: string;
+        action: "create" | "update";
+        label: string;
+      }
+    | {
+        kind: "agent-file";
+        path: string;
+        beforeText: string;
+        afterText: string;
+        action: "create" | "update" | "delete";
+        label: string;
+        change: PendingAgentFileChange;
+      };
 
   type PaletteAction = {
     id: string;
@@ -74,14 +99,65 @@
     run: () => void | Promise<void>;
   };
 
-  const isDirty = $derived(
+  const configIsDirty = $derived(
     config !== null && savedConfig !== null && stringifyConfig(config) !== stringifyConfig(savedConfig),
   );
+
+  const pendingChanges = $derived.by<PendingChange[]>(() => {
+    const list: PendingChange[] = [];
+    // Agent files first so the JSON references files that already exist on disk.
+    for (const change of agentFiles.pending.values()) {
+      const before = change.baseRaw;
+      const after = change.action === "delete" ? "" : previewAgentFileText(change.frontmatter, change.body);
+      list.push({
+        kind: "agent-file",
+        path: change.path,
+        beforeText: before,
+        afterText: after,
+        action: change.action,
+        label: pathLabel(change.path),
+        change,
+      });
+    }
+    if (configIsDirty && config && savedConfig && paths) {
+      const path = activePath ?? "(unknown)";
+      list.push({
+        kind: "config",
+        path,
+        beforeText: stringifyConfig(savedConfig),
+        afterText: stringifyConfig(config),
+        action: activeExists ? "update" : "create",
+        label: "opencode.json",
+      });
+    }
+    return list;
+  });
+
+  const isDirty = $derived(pendingChanges.length > 0);
 
   const effectiveCwd = $derived<string | undefined>(activeProject?.path ?? undefined);
   const activePath = $derived(activeTarget === "global" ? paths?.global : paths?.project);
   const activeExists = $derived(activeTarget === "global" ? paths?.global_exists : paths?.project_exists);
   const activeScopeLabel = $derived(activeProject ? activeProject.name : "Global");
+  /** Root directory under which `.opencode/agent[s]/` lives for this scope.
+   *  - Global: <XDG>/opencode (we pull the parent of paths.global, since
+   *    paths.global ends with /opencode.json).
+   *  - Project: the project root. */
+  const fileScopeRoot = $derived<string | null>(
+    (() => {
+      if (activeTarget === "global") {
+        if (!paths?.global) return null;
+        const idx = paths.global.lastIndexOf("/");
+        return idx >= 0 ? paths.global.slice(0, idx) : paths.global;
+      }
+      return activeProject?.path ?? null;
+    })(),
+  );
+
+  function pathLabel(path: string): string {
+    const segments = path.split("/");
+    return segments.slice(-3).join("/");
+  }
   const paletteActions = $derived<PaletteAction[]>([
     {
       id: "save",
@@ -200,6 +276,16 @@
       undoStack = [];
       redoStack = [];
       showSaveConfirm = false;
+      // Load agent files for the active scope. Failures here are
+      // non-fatal — most projects won't have any.
+      try {
+        const files = await listAgentFiles(target, effectiveCwd);
+        agentFiles.setLoaded(files);
+      } catch (e) {
+        agentFiles.clear();
+        // Surface only as a warning; the rest of the editor still works.
+        toasts.warning("Couldn't list agent files", e instanceof Error ? e.message : String(e));
+      }
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       toasts.danger("Couldn't read config", error);
@@ -292,43 +378,96 @@
     }
   }
 
+  function validateAgentFile(change: PendingAgentFileChange): string | null {
+    if (change.action === "delete") return null;
+    if (change.frontmatter === null || typeof change.frontmatter !== "object" || Array.isArray(change.frontmatter)) {
+      return "Frontmatter must be a YAML mapping (object).";
+    }
+    return null;
+  }
+
   function requestSave() {
     if (!config || !paths || !isDirty) return;
-    const validation = validateConfig(config);
-    validationIssues = validation.issues;
-    if (!validation.valid) {
-      showSaveConfirm = false;
-      toasts.danger("Config validation failed", "Fix validation errors before saving.");
-      return;
+    if (configIsDirty) {
+      const validation = validateConfig(config);
+      validationIssues = validation.issues;
+      if (!validation.valid) {
+        showSaveConfirm = false;
+        toasts.danger("Config validation failed", "Fix validation errors before saving.");
+        return;
+      }
+    } else {
+      validationIssues = [];
     }
+    for (const change of agentFiles.pending.values()) {
+      const err = validateAgentFile(change);
+      if (err) {
+        toasts.danger(`Invalid agent file ${change.name}`, err);
+        return;
+      }
+    }
+    activeDiffTab = 0;
     showSaveConfirm = true;
   }
 
   async function confirmSave() {
     if (!config || !paths) return;
-    const validation = validateConfig(config);
-    validationIssues = validation.issues;
-    if (!validation.valid) {
-      showSaveConfirm = false;
-      toasts.danger("Config validation failed", "Fix validation errors before saving.");
-      return;
+    if (configIsDirty) {
+      const validation = validateConfig(config);
+      validationIssues = validation.issues;
+      if (!validation.valid) {
+        showSaveConfirm = false;
+        toasts.danger("Config validation failed", "Fix validation errors before saving.");
+        return;
+      }
     }
     saving = true;
+    let succeededFiles = 0;
     try {
-      const result = await writeConfig(activeTarget, config, revision, effectiveCwd);
-      savedConfig = cloneConfig(config);
-      revision = result.revision;
-      paths = {
-        ...paths,
-        global_exists: activeTarget === "global" ? true : paths.global_exists,
-        project_exists: activeTarget === "project" ? true : paths.project_exists,
-      };
+      // Step 1: agent files first, so the JSON references files that
+      // already exist on disk. Each failure aborts but does NOT roll back
+      // earlier writes — backups (.bak) remain on disk for recovery.
+      for (const change of agentFiles.pending.values()) {
+        if (change.action === "delete") {
+          await deleteAgentFile(change.path);
+        } else {
+          await writeAgentFile(change.path, change.frontmatter, change.body, change.baseRevision);
+        }
+        succeededFiles++;
+      }
+      // Step 2: opencode.json.
+      if (configIsDirty) {
+        const result = await writeConfig(activeTarget, config, revision, effectiveCwd);
+        savedConfig = cloneConfig(config);
+        revision = result.revision;
+        paths = {
+          ...paths,
+          global_exists: activeTarget === "global" ? true : paths.global_exists,
+          project_exists: activeTarget === "project" ? true : paths.project_exists,
+        };
+        toasts.success("Config saved", result.path);
+      } else if (succeededFiles > 0) {
+        toasts.success(
+          `${succeededFiles} agent file${succeededFiles === 1 ? "" : "s"} saved`,
+          "opencode.json was unchanged.",
+        );
+      }
+      // Reload agent files so revisions stay fresh.
+      try {
+        const files = await listAgentFiles(activeTarget, effectiveCwd);
+        agentFiles.setLoaded(files);
+      } catch {
+        agentFiles.clear();
+      }
       showSaveConfirm = false;
       validationIssues = [];
-      toasts.success("Config saved", result.path);
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
-      toasts.danger("Couldn't save config", error);
+      const detail =
+        succeededFiles > 0
+          ? `${error}. ${succeededFiles} earlier write${succeededFiles === 1 ? "" : "s"} succeeded; backups are kept under .bak.`
+          : (error ?? "Save failed.");
+      toasts.danger("Couldn't save changes", detail);
     } finally {
       saving = false;
     }
@@ -599,7 +738,7 @@
           {#if activeTab === "settings"}
             <SettingsEditor {config} onChange={updateConfig} />
           {:else if activeTab === "agents"}
-            <AgentsEditor {config} onChange={updateConfig} />
+            <AgentsEditor {config} onChange={updateConfig} {fileScopeRoot} fileScopeKind={activeTarget} />
           {:else if activeTab === "providers"}
             <ProvidersEditor {config} onChange={updateConfig} />
           {:else if activeTab === "mcp"}
@@ -620,16 +759,39 @@
     {/if}
 
     <Modal
-      open={showSaveConfirm && !!savedConfig && !!config}
+      open={showSaveConfirm && pendingChanges.length > 0}
       title="Confirm save"
-      description="Review changes before writing {activePath ?? 'opencode.json'}."
+      description="Review the changes that will be written to disk."
       size="lg"
       onClose={() => {
         if (!saving) showSaveConfirm = false;
       }}
     >
-      {#if savedConfig && config}
-        <DiffViewer before={savedConfig} after={config} emptyLabel="Nothing to save." />
+      {#if pendingChanges.length > 0}
+        {@const tabIndex = Math.min(activeDiffTab, pendingChanges.length - 1)}
+        {@const current = pendingChanges[tabIndex]}
+        <div class="diff-tabs" role="tablist" aria-label="Files to save">
+          {#each pendingChanges as change, idx (change.path)}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tabIndex === idx}
+              class="diff-tab"
+              class:diff-tab--active={tabIndex === idx}
+              onclick={() => (activeDiffTab = idx)}
+            >
+              <span class="diff-tab__label">{change.label}</span>
+              <Badge tone={change.action === "delete" ? "danger" : change.action === "create" ? "accent" : "info"}>
+                {change.action}
+              </Badge>
+            </button>
+          {/each}
+        </div>
+        <p class="diff-path"><code>{current.path}</code></p>
+        {#if current.action === "delete"}
+          <p class="diff-deletion">This file will be deleted. A `.bak` copy will be kept next to it.</p>
+        {/if}
+        <DiffViewer before={current.beforeText} after={current.afterText} emptyLabel="Nothing to save." />
       {/if}
 
       {#snippet actions()}
@@ -1080,5 +1242,58 @@
 
   .statusbar .dirty {
     color: var(--accent);
+  }
+
+  .diff-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .diff-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-3);
+    background: var(--bg-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+  }
+
+  .diff-tab:hover {
+    background: var(--bg-3);
+    color: var(--text-primary);
+  }
+
+  .diff-tab--active {
+    background: var(--bg-3);
+    border-color: var(--accent);
+    color: var(--text-primary);
+  }
+
+  .diff-tab__label {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+  }
+
+  .diff-path {
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-xs);
+    color: var(--text-tertiary);
+  }
+
+  .diff-deletion {
+    margin: var(--space-2) 0;
+    padding: var(--space-2) var(--space-3);
+    background: var(--danger-muted);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: var(--text-sm);
   }
 </style>
