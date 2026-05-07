@@ -56,7 +56,7 @@ jobs:
           UPDATER_KEY: ${{ secrets.UPDATER_KEY }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseId: ${{ github.ref_name }}
+          releaseName: "Loom ${{ github.ref_name }}"
           releaseBody: "Release ${{ github.ref_name }}"
           releaseDraft: false
           prerelease: false
