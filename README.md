@@ -126,15 +126,30 @@ cd src-tauri && cargo clippy --all-targets -- -D warnings
 
 ## Scripts
 
-| Script              | Description                                 |
-| ------------------- | ------------------------------------------- |
-| `pnpm dev`          | SvelteKit dev server                        |
-| `pnpm build`        | SvelteKit static build                      |
-| `pnpm check`        | `svelte-kit sync` plus `svelte-check`       |
-| `pnpm test`         | Vitest unit tests                           |
-| `pnpm schema:fetch` | Fetch and regenerate `OpenCodeConfig` types |
-| `pnpm tauri:dev`    | Tauri dev app                               |
-| `pnpm tauri:build`  | Tauri release build                         |
+| Script               | Description                                                     |
+| -------------------- | --------------------------------------------------------------- |
+| `pnpm dev`           | SvelteKit dev server                                            |
+| `pnpm build`         | SvelteKit static build                                          |
+| `pnpm check`         | `svelte-kit sync` plus `svelte-check`                           |
+| `pnpm test`          | Vitest unit tests                                               |
+| `pnpm schema:fetch`  | Fetch and regenerate `OpenCodeConfig` types                     |
+| `pnpm version:check` | Verify version is aligned across the three sources of truth     |
+| `pnpm version:bump`  | Bump version in `package.json`, `Cargo.toml`, `tauri.conf.json` |
+| `pnpm tauri:dev`     | Tauri dev app                                                   |
+| `pnpm tauri:build`   | Tauri release build                                             |
+
+## Release
+
+Releases are cut by pushing a `v*` tag, which triggers `.github/workflows/release.yml` to build and publish a universal macOS bundle.
+
+```sh
+pnpm version:bump 0.3.0
+git commit -am "chore: bump v0.3.0"
+git tag v0.3.0
+git push origin main v0.3.0
+```
+
+CI runs `pnpm version:check` to fail fast if `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json` drift apart.
 
 ## License
 

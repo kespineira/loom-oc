@@ -10,6 +10,8 @@
     "predev": "pnpm schema:fetch",
     "prebuild": "pnpm schema:fetch",
     "schema:fetch": "tsx scripts/fetch-schema.ts",
+    "version:check": "tsx scripts/version-check.ts",
+    "version:bump": "tsx scripts/version-bump.ts",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "tauri": "tauri",
