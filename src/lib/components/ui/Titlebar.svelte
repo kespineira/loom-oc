@@ -12,18 +12,20 @@
 </script>
 
 <!--
-  Drag-region notes for Tauri 2: the runtime listener checks `hasAttribute`
-  on the exact mousedown target, not its ancestors — so every element that
-  should drag the window needs the attribute itself. Buttons and other
-  interactive children are skipped automatically by Tauri, which is why the
-  leading/trailing wrappers can carry the attribute without breaking clicks.
+  `data-tauri-drag-region="deep"` makes the whole subtree act as a drag
+  region. Tauri 2's drag handler still skips clickable tags (button, a,
+  input, select, textarea, label, summary) and elements with an
+  interactive `role`, so the toolbar buttons and the scope picker keep
+  receiving clicks. The bare attribute only fires drag when the click
+  target IS that exact element — that's why a parent-only attribute
+  doesn't propagate to gaps between flex children.
 -->
-<header class="titlebar" data-tauri-drag-region>
-  <div class="titlebar__leading" data-tauri-drag-region>
+<header class="titlebar" data-tauri-drag-region="deep">
+  <div class="titlebar__leading">
     {#if leading}{@render leading()}{/if}
   </div>
-  <div class="titlebar__drag" data-tauri-drag-region aria-hidden="true"></div>
-  <div class="titlebar__trailing" data-tauri-drag-region>
+  <div class="titlebar__drag" aria-hidden="true"></div>
+  <div class="titlebar__trailing">
     {#if trailing}{@render trailing()}{/if}
   </div>
 </header>
