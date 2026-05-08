@@ -41,6 +41,7 @@
   }
 
   .toast {
+    position: relative;
     pointer-events: auto;
     width: 360px;
     padding: var(--space-3) var(--space-4);
@@ -48,11 +49,20 @@
     border: 1px solid var(--border-default);
     border-left-width: 3px;
     border-radius: var(--radius-md);
-    box-shadow: var(--shadow-md);
+    box-shadow: var(--shadow-overlay);
     display: flex;
     align-items: flex-start;
     gap: var(--space-3);
-    animation: toast-in var(--duration-normal) var(--ease);
+    animation: toast-in var(--duration-normal) var(--ease-out-expo);
+  }
+  .toast::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 1px;
+    background: var(--hairline-top);
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+    pointer-events: none;
   }
 
   .toast--success {

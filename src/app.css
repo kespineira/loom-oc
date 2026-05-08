@@ -1,32 +1,44 @@
 @import "@fontsource/inter/400.css";
 @import "@fontsource/inter/500.css";
 @import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
 @import "@fontsource/jetbrains-mono/400.css";
 @import "@fontsource/jetbrains-mono/500.css";
 
 :root {
-  /* Surfaces */
-  --bg-0: #0d0f12;
+  /* Surfaces — solid layer ramp. Translucent variants live in `.platform-macos`. */
+  --bg-0: #0c0e12;
   --bg-1: #14171c;
   --bg-2: #1b1f26;
   --bg-3: #232830;
+  --bg-0-opaque: #0c0e12;
+
+  /* A faint sheen on top of bg-0 to add atmosphere. Ignored on Linux/Windows
+     where transparent: true at the window level is paired with an opaque body. */
+  --surface-tint:
+    radial-gradient(120% 80% at 12% -10%, rgba(232, 168, 73, 0.05), transparent 55%),
+    radial-gradient(80% 60% at 100% 0%, rgba(96, 165, 250, 0.04), transparent 60%);
 
   /* Borders */
-  --border-subtle: #232830;
+  --border-subtle: #1f242c;
   --border-default: #2d333d;
   --border-strong: #3a4250;
+  /* Gradient hairline that fades top-to-bottom — used on cards to suggest
+     light coming from above. Falls back gracefully to --border-default. */
+  --hairline-top: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0));
 
   /* Text */
-  --text-primary: #e6e8eb;
+  --text-primary: #e8eaee;
   --text-secondary: #a0a6b0;
   --text-tertiary: #6b7280;
   --text-disabled: #4a5160;
 
-  /* Accent */
+  /* Accent (single, amber) */
   --accent: #e8a849;
   --accent-hover: #f0b65f;
   --accent-muted: #2a2118;
   --accent-text: #1a1410;
+  --accent-glow: 0 0 0 3px rgba(232, 168, 73, 0.18);
 
   /* Semantic */
   --success: #4ade80;
@@ -44,13 +56,18 @@
   --diff-remove-bg: rgba(248, 113, 113, 0.12);
   --diff-remove-border: rgba(248, 113, 113, 0.4);
 
-  /* Typography */
-  --font-sans: "Inter", -apple-system, "Segoe UI", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", Menlo, monospace;
+  /* Typography. System first; Inter is the Linux fallback so the app still
+     feels right on Wayland/X11 without depending on a bundled font for layout. */
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display:
+    -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 
   --text-xs: 11px;
   --text-sm: 12px;
-  --text-base: 13px;
+  --text-base: 13px; /* the app is dense — yes, 13. */
   --text-md: 14px;
   --text-lg: 16px;
   --text-xl: 20px;
@@ -75,33 +92,46 @@
   --radius-md: 6px;
   --radius-lg: 8px;
   --radius-xl: 12px;
+  /* macOS native window corner — used by the outer shell. */
+  --radius-window: 10px;
 
-  /* Shadows */
+  /* Shadows. Card shadow is so faint it only shows over translucent surfaces. */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 4px 8px rgba(0, 0, 0, 0.4);
   --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-overlay: 0 16px 48px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.4);
 
   /* Layout */
-  --sidebar-width: 220px;
-  --titlebar-height: 36px;
-  --statusbar-height: 28px;
+  --sidebar-width: 232px;
+  --titlebar-height: 44px;
+  --statusbar-height: 26px;
+  /* macOS leaves room on the left for the traffic lights overlay. */
+  --titlebar-leading-pad: 0px;
 
   /* Motion */
   --duration-fast: 100ms;
   --duration-normal: 150ms;
   --duration-slow: 250ms;
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 [data-theme="light"] {
-  --bg-0: #fafafa;
+  --bg-0: #f6f6f7;
   --bg-1: #ffffff;
-  --bg-2: #f4f4f5;
-  --bg-3: #e8e8eb;
+  --bg-2: #f1f1f3;
+  --bg-3: #e6e6ea;
+  --bg-0-opaque: #f6f6f7;
 
-  --border-subtle: #e8e8eb;
+  --surface-tint:
+    radial-gradient(120% 80% at 12% -10%, rgba(180, 83, 9, 0.04), transparent 55%),
+    radial-gradient(80% 60% at 100% 0%, rgba(96, 165, 250, 0.03), transparent 60%);
+
+  --border-subtle: #e6e6ea;
   --border-default: #d4d4d8;
   --border-strong: #a1a1aa;
+  --hairline-top: linear-gradient(180deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0));
 
   --text-primary: #18181b;
   --text-secondary: #52525b;
@@ -112,10 +142,24 @@
   --accent-hover: #92400e;
   --accent-muted: #fef3c7;
   --accent-text: #ffffff;
+  --accent-glow: 0 0 0 3px rgba(180, 83, 9, 0.16);
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
   --shadow-md: 0 4px 8px rgba(0, 0, 0, 0.08);
   --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.12);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-overlay: 0 16px 48px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+/* On macOS the window is set to `transparent: true` with a sidebar vibrancy
+   material. We let bg-0 become slightly translucent so the material reads
+   through. Cards and elevated surfaces stay opaque to keep text legible. */
+.platform-macos {
+  --bg-0: rgba(20, 23, 28, 0.62);
+  --titlebar-leading-pad: 76px; /* room for the traffic lights overlay */
+}
+.platform-macos[data-theme="light"] {
+  --bg-0: rgba(246, 246, 247, 0.55);
 }
 
 *,
@@ -130,10 +174,15 @@ body {
   padding: 0;
   height: 100%;
   background: var(--bg-0);
+  background-image: var(--surface-tint);
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: var(--text-base);
   line-height: var(--leading-normal);
+  font-feature-settings:
+    "ss01",
+    "cv11",
+    "calt" 1;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -161,6 +210,7 @@ kbd,
 pre,
 samp {
   font-family: var(--font-mono);
+  font-feature-settings: "calt" 0; /* keep ligatures off in code by default */
 }
 
 ::selection {
@@ -172,6 +222,31 @@ samp {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
+}
+
+/* Tabular numerals for any cell with class .num — used in dense tables. */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Scrollbars: thin, neutral, fade-on-idle. macOS users get the system look
+   automatically; this rule mostly affects Linux/Windows. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {

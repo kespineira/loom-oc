@@ -10,11 +10,24 @@
     "frontendDist": "../build"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
-        "title": "Loom — Visual config for OpenCode",
-        "width": 1100,
-        "height": 750
+        "label": "main",
+        "title": "Loom",
+        "width": 1200,
+        "height": 780,
+        "minWidth": 880,
+        "minHeight": 540,
+        "transparent": true,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 14, "y": 18 },
+        "windowEffects": {
+          "effects": ["sidebar"],
+          "state": "active"
+        }
       }
     ],
     "security": {

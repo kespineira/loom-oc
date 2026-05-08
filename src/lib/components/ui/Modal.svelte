@@ -70,7 +70,9 @@
   .modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.5);
+    background: color-mix(in oklab, black 55%, transparent);
+    backdrop-filter: blur(8px) saturate(120%);
+    -webkit-backdrop-filter: blur(8px) saturate(120%);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -80,18 +82,29 @@
   }
 
   .modal {
+    position: relative;
     background: var(--bg-1);
     border: 1px solid var(--border-default);
     border-radius: var(--radius-xl);
-    box-shadow: var(--shadow-lg);
+    box-shadow: var(--shadow-overlay);
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
     padding: var(--space-5);
     max-height: calc(100vh - var(--space-10));
     width: 100%;
-    animation: modal-in var(--duration-slow) var(--ease);
+    animation: modal-in var(--duration-slow) var(--ease-out-expo);
     outline: none;
+  }
+
+  .modal::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 1px;
+    background: var(--hairline-top);
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    pointer-events: none;
   }
 
   .modal--md {
