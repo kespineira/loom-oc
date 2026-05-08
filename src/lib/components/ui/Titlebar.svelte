@@ -11,12 +11,19 @@
   let { leading, trailing }: Props = $props();
 </script>
 
+<!--
+  Drag-region notes for Tauri 2: the runtime listener checks `hasAttribute`
+  on the exact mousedown target, not its ancestors — so every element that
+  should drag the window needs the attribute itself. Buttons and other
+  interactive children are skipped automatically by Tauri, which is why the
+  leading/trailing wrappers can carry the attribute without breaking clicks.
+-->
 <header class="titlebar" data-tauri-drag-region>
-  <div class="titlebar__leading">
+  <div class="titlebar__leading" data-tauri-drag-region>
     {#if leading}{@render leading()}{/if}
   </div>
   <div class="titlebar__drag" data-tauri-drag-region aria-hidden="true"></div>
-  <div class="titlebar__trailing">
+  <div class="titlebar__trailing" data-tauri-drag-region>
     {#if trailing}{@render trailing()}{/if}
   </div>
 </header>
@@ -43,8 +50,6 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    /* Children should not be part of the drag region — buttons need clicks. */
-    -webkit-app-region: no-drag;
   }
 
   .titlebar__drag {
