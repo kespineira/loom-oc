@@ -61,3 +61,61 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: --target universal-apple-darwin
+
+  bump-homebrew-tap:
+    name: Bump Homebrew tap
+    needs: build-macos
+    runs-on: ubuntu-latest
+    # Skip pre-release tags like v0.3.0-rc.1 — semver pre-releases contain a `-`.
+    if: ${{ !contains(github.ref_name, '-') }}
+    steps:
+      - name: Resolve version
+        id: ver
+        run: |
+          TAG="${{ github.ref_name }}"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Download published DMG and compute SHA256
+        id: sha
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          DMG="Loom_${VERSION}_universal.dmg"
+          gh release download "${{ github.ref_name }}" \
+            --repo "${{ github.repository }}" \
+            --pattern "$DMG"
+          SHA256=$(shasum -a 256 "$DMG" | awk '{print $1}')
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "Computed SHA256: $SHA256"
+
+      - name: Update Homebrew formula in kespineira/homebrew-tap
+        env:
+          # PAT with contents:write on kespineira/homebrew-tap. If not set,
+          # this step is a no-op so the rest of the release still ships.
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          SHA256: ${{ steps.sha.outputs.sha256 }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::warning title=Skipped::HOMEBREW_TAP_TOKEN secret not configured — formula not updated."
+            exit 0
+          fi
+
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/kespineira/homebrew-tap.git" tap
+          cd tap
+
+          # In-place edit so anything else in the formula is preserved.
+          sed -i -E "s/^(  version \").*(\")/\1${VERSION}\2/" loom-oc.rb
+          sed -i -E "s/^(  sha256 \").*(\")/\1${SHA256}\2/" loom-oc.rb
+
+          if git diff --quiet loom-oc.rb; then
+            echo "Formula already at $VERSION — nothing to commit."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add loom-oc.rb
+          git commit -m "loom-oc ${VERSION}"
+          git push origin HEAD
