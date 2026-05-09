@@ -7,7 +7,7 @@
     <a href="https://github.com/kespineira/loom-oc/actions/workflows/ci.yml"><img src="https://github.com/kespineira/loom-oc/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://github.com/kespineira/loom-oc/releases/latest"><img src="https://img.shields.io/github/v/release/kespineira/loom-oc?display_name=tag&sort=semver" alt="Latest release" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/platform-macOS-lightgrey" alt="Platform: macOS" />
+    <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey" alt="Platform: macOS, Linux" />
     <img src="https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20SvelteKit-orange" alt="Built with Tauri 2 and SvelteKit" />
   </p>
 </div>
@@ -21,26 +21,56 @@ Loom is a small desktop app that turns OpenCode's JSON config into a structured,
 </div>
 
 > [!NOTE]
-> Loom is currently macOS-only. Linux and Windows builds are planned — see [Roadmap](#roadmap).
+> Loom runs on macOS and Linux today. A Windows build is on the [Roadmap](#roadmap).
 
 ## Install
 
-### Homebrew
+### macOS
+
+#### Homebrew
 
 ```sh
 brew tap kespineira/homebrew-tap
 brew install kespineira/homebrew-tap/loom-oc
 ```
 
-### Installer script
+#### Installer script
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kespineira/loom-oc/main/install.sh | bash
 ```
 
-### Manual
+#### Manual
 
 Grab the latest `.dmg` from the [Releases page](https://github.com/kespineira/loom-oc/releases).
+
+### Linux
+
+The installer script also works on Linux — it drops an AppImage into `~/.local/bin/loom-oc` and registers a `.desktop` entry:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kespineira/loom-oc/main/install.sh | bash
+```
+
+Make sure `~/.local/bin` is on your `PATH`.
+
+#### Manual
+
+Releases also include a Debian package and an RPM if you prefer system packaging:
+
+```sh
+# Debian / Ubuntu
+sudo apt install ./loom-oc_<version>_amd64.deb
+
+# Fedora / RHEL
+sudo dnf install ./loom-oc-<version>-1.x86_64.rpm
+
+# AppImage
+chmod +x loom-oc_<version>_amd64.AppImage
+./loom-oc_<version>_amd64.AppImage
+```
+
+Linux builds depend on `webkit2gtk-4.1` and `gtk-3` at runtime. The `.deb` declares them; for the AppImage on minimal distros you may need to install them manually.
 
 ## Features
 
@@ -157,7 +187,7 @@ cd src-tauri && cargo clippy --all-targets -- -D warnings
 
 ## Release
 
-Releases are cut by pushing a `v*` tag, which triggers `.github/workflows/release.yml` to build and publish a universal macOS bundle and bump the Homebrew tap.
+Releases are cut by pushing a `v*` tag, which triggers `.github/workflows/release.yml` to build a universal macOS bundle and Linux artifacts (`.deb`, `.rpm`, AppImage), publish them to the same GitHub Release, and bump the Homebrew tap.
 
 ```sh
 pnpm version:bump 0.3.0
@@ -170,7 +200,7 @@ CI runs `pnpm version:check` to fail fast if `package.json`, `src-tauri/Cargo.to
 
 ## Roadmap
 
-- [ ] Linux build (AppImage / `.deb`)
+- [x] Linux build (AppImage / `.deb` / `.rpm`)
 - [ ] Windows build (`.msi`)
 - [ ] In-app schema doc viewer
 - [ ] Diff-aware merge when external edits are detected

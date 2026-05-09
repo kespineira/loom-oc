@@ -20,6 +20,12 @@ tauri-build = { version = "2", features = [] }
 [dev-dependencies]
 tempfile = "3"
 
+# `macos-private-api` is enabled for every target. Tauri's `tauri-build`
+# checks Cargo features against the merged `tauri.conf.json` allowlist on
+# every platform, so the feature must match the `app.macOSPrivateApi`
+# config flag on every platform — splitting only one of them by target
+# makes builds inconsistent. The feature is internally `cfg(target_os =
+# "macos")` inside Tauri, so leaving it on for Linux/Windows is a no-op.
 [dependencies]
 tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-opener = "2"
