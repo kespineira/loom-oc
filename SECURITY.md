@@ -6,10 +6,10 @@ Thanks for taking the time to help keep Loom and its users safe.
 
 Loom is a small project and only the latest released version receives security fixes. Older versions are not patched.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| latest  | :white_check_mark: |
-| < latest | :x:               |
+| Version  | Supported          |
+| -------- | ------------------ |
+| latest   | :white_check_mark: |
+| < latest | :x:                |
 
 If you are running an older version, please update before reporting — the issue may already be fixed.
 
