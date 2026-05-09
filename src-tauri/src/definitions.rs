@@ -30,7 +30,7 @@ use std::time::UNIX_EPOCH;
 use serde::ser::SerializeStruct;
 use serde::Serialize;
 use serde_json::Value as JsonValue;
-use serde_yml::Value as YamlValue;
+use serde_yaml_ng::Value as YamlValue;
 use thiserror::Error;
 
 use crate::config::{
@@ -407,7 +407,10 @@ pub fn ensure_allowed_command_file(
 pub fn parse_md_with_frontmatter(raw: &str) -> Result<(YamlValue, String), String> {
     // Empty file -> empty mapping + empty body.
     if raw.is_empty() {
-        return Ok((YamlValue::Mapping(serde_yml::Mapping::new()), String::new()));
+        return Ok((
+            YamlValue::Mapping(serde_yaml_ng::Mapping::new()),
+            String::new(),
+        ));
     }
 
     // The frontmatter delimiter must be the very first line, optionally
@@ -419,7 +422,7 @@ pub fn parse_md_with_frontmatter(raw: &str) -> Result<(YamlValue, String), Strin
     if first_trim != "---" {
         // No frontmatter: whole file is body.
         return Ok((
-            YamlValue::Mapping(serde_yml::Mapping::new()),
+            YamlValue::Mapping(serde_yaml_ng::Mapping::new()),
             trimmed.to_string(),
         ));
     }
@@ -443,9 +446,9 @@ pub fn parse_md_with_frontmatter(raw: &str) -> Result<(YamlValue, String), Strin
     let body = trimmed[consumed..].to_string();
 
     let yaml: YamlValue = if yaml_raw.trim().is_empty() {
-        YamlValue::Mapping(serde_yml::Mapping::new())
+        YamlValue::Mapping(serde_yaml_ng::Mapping::new())
     } else {
-        serde_yml::from_str(&yaml_raw).map_err(|e| format!("invalid YAML frontmatter: {e}"))?
+        serde_yaml_ng::from_str(&yaml_raw).map_err(|e| format!("invalid YAML frontmatter: {e}"))?
     };
 
     if !yaml.is_mapping() {
@@ -460,7 +463,7 @@ fn yaml_to_json(value: YamlValue) -> JsonValue {
 }
 
 fn json_to_yaml(value: &JsonValue) -> Result<YamlValue, String> {
-    serde_yml::to_value(value).map_err(|e| format!("could not encode frontmatter as YAML: {e}"))
+    serde_yaml_ng::to_value(value).map_err(|e| format!("could not encode frontmatter as YAML: {e}"))
 }
 
 /// Generic Markdown-with-YAML-frontmatter emitter. Always produces a
@@ -469,11 +472,11 @@ pub fn emit_md_with_frontmatter(frontmatter: &YamlValue, body: &str) -> Result<S
     if !frontmatter.is_mapping() {
         return Err("frontmatter must be a YAML mapping".to_string());
     }
-    let yaml_str = serde_yml::to_string(frontmatter)
+    let yaml_str = serde_yaml_ng::to_string(frontmatter)
         .map_err(|e| format!("could not serialize frontmatter: {e}"))?;
     let mut out = String::with_capacity(yaml_str.len() + body.len() + 8);
     out.push_str("---\n");
-    // serde_yml emits a trailing newline already; drop redundant blank line.
+    // serde_yaml_ng emits a trailing newline already; drop redundant blank line.
     out.push_str(yaml_str.trim_end_matches('\n'));
     out.push('\n');
     out.push_str("---\n");
