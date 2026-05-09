@@ -99,7 +99,7 @@ scripts/
 
 ### Prerequisites
 
-- Node.js 20+ and `pnpm`.
+- Node.js (version pinned in [`.nvmrc`](.nvmrc) — currently 22, required by pnpm 11) and `pnpm`.
 - Rust stable toolchain via `rustup`.
 - Tauri 2 [system dependencies](https://tauri.app/start/prerequisites/).
 
