@@ -1,10 +1,29 @@
-# Loom
+<div align="center">
+  <img src="src-tauri/icons/icon.png" width="128" alt="Loom logo" />
+  <h1>Loom</h1>
+  <p><strong>A visual config editor for <a href="https://opencode.ai">OpenCode</a>.</strong></p>
+  <p>Edit your OpenCode JSON configuration without ever opening <code>~/.config/opencode/opencode.json</code> by hand.</p>
+  <p>
+    <a href="https://github.com/kespineira/loom-oc/actions/workflows/ci.yml"><img src="https://github.com/kespineira/loom-oc/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/kespineira/loom-oc/releases/latest"><img src="https://img.shields.io/github/v/release/kespineira/loom-oc?display_name=tag&sort=semver" alt="Latest release" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/platform-macOS-lightgrey" alt="Platform: macOS" />
+    <img src="https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20SvelteKit-orange" alt="Built with Tauri 2 and SvelteKit" />
+  </p>
+</div>
 
-Visual config editor for [OpenCode](https://opencode.ai). Loom is a small Tauri 2 and SvelteKit desktop app for editing OpenCode JSON configuration without opening `~/.config/opencode/opencode.json` by hand.
+---
+
+Loom is a small desktop app that turns OpenCode's JSON config into a structured, validated UI. It tracks dirty state, shows you a diff before saving, validates against the upstream schema, and keeps a `.bak` backup so you never lose a working config.
+
+<div align="center">
+  <img src=".github/assets/screenshot.png" width="820" alt="Loom editors — Agents, Providers, MCP servers, and Permissions" />
+</div>
+
+> [!NOTE]
+> Loom is currently macOS-only. Linux and Windows builds are planned — see [Roadmap](#roadmap).
 
 ## Install
-
-Download the latest release for macOS or install via Homebrew.
 
 ### Homebrew
 
@@ -19,20 +38,21 @@ brew install kespineira/homebrew-tap/loom-oc
 curl -fsSL https://raw.githubusercontent.com/kespineira/loom-oc/main/install.sh | bash
 ```
 
-### Manual download
+### Manual
 
-Get the `.dmg` from the [GitHub Releases page](https://github.com/kespineira/loom-oc/releases).
+Grab the latest `.dmg` from the [Releases page](https://github.com/kespineira/loom-oc/releases).
 
 ## Features
 
-- Global and project config scopes with backend-resolved paths.
-- Visual editors for settings, agents, providers, MCP servers, permissions, commands, and plugins.
-- Dirty-state tracking, undo/redo, and a diff review before every save.
-- Schema validation using the cached upstream OpenCode JSON Schema before writing to disk.
-- Conflict detection through file revisions so external edits are not overwritten silently.
-- Automatic `.bak` backup before overwriting an existing config file.
-- Light and dark themes with a collapsible sidebar and command palette.
-- Automatic updates via Tauri Updater (checks GitHub Releases on launch).
+- **Global and project scopes** with backend-resolved paths.
+- **Visual editors** for settings, agents, providers, MCP servers, permissions, commands, and plugins.
+- **Diff review before every save** — you see exactly what changes hit disk.
+- **Schema validation** against the cached upstream OpenCode JSON Schema before writing.
+- **Conflict detection** via file revisions, so external edits aren't overwritten silently.
+- **Automatic `.bak` backup** before overwriting an existing config.
+- **Undo / redo** and dirty-state tracking across the whole app.
+- **Light and dark themes**, collapsible sidebar, and a `Cmd+K` command palette.
+- **Auto-updates** through Tauri Updater (checks GitHub Releases on launch).
 
 ## Shortcuts
 
@@ -48,12 +68,12 @@ Get the `.dmg` from the [GitHub Releases page](https://github.com/kespineira/loo
 
 ## Stack
 
-- SvelteKit 2 + Svelte 5 in SPA mode via `adapter-static`.
-- Tauri 2 as the desktop shell.
-- TypeScript on the frontend.
-- Rust backend commands for path resolution, JSON read/write, backups, and conflict checks.
-- `json-schema-to-typescript` to compile the upstream OpenCode JSON Schema into `OpenCodeConfig` definitions.
-- Ajv 2020 for runtime schema validation.
+- **SvelteKit 2 + Svelte 5** in SPA mode via `adapter-static`.
+- **Tauri 2** as the desktop shell.
+- **TypeScript** on the frontend.
+- **Rust** backend commands for path resolution, JSON read/write, backups, and conflict checks.
+- **`json-schema-to-typescript`** to compile the upstream OpenCode JSON Schema into `OpenCodeConfig` definitions.
+- **Ajv 2020** for runtime schema validation.
 
 ## Layout
 
@@ -75,13 +95,15 @@ scripts/
   fetch-schema.ts         Downloads opencode.ai/config.json and codegen
 ```
 
-## Prerequisites
+## Development
 
-- Node.js 20 or newer and `pnpm`.
-- Rust stable toolchain through `rustup`.
+### Prerequisites
+
+- Node.js 20+ and `pnpm`.
+- Rust stable toolchain via `rustup`.
 - Tauri 2 [system dependencies](https://tauri.app/start/prerequisites/).
 
-## Setup
+### Setup
 
 ```sh
 pnpm install
@@ -89,26 +111,21 @@ pnpm install
 
 Schema generation runs before dev/build through `pnpm schema:fetch`. It downloads `https://opencode.ai/config.json`, caches it at `src/lib/schema/opencode.schema.json`, and emits typed bindings to `src/lib/schema/opencode.ts`. If the host is unreachable and there is no cached schema, the script falls back to a permissive `type OpenCodeConfig = Record<string, unknown>` stub so local development can continue.
 
-## Develop
+### Run
 
 ```sh
-pnpm tauri:dev
+pnpm tauri:dev      # full Tauri shell
+pnpm dev            # frontend only, no Tauri shell
 ```
 
-Pure frontend dev without the Tauri shell:
+### Build
 
 ```sh
-pnpm dev
+pnpm tauri:build    # full installer
+pnpm build          # SvelteKit static bundle only
 ```
 
-## Build
-
-```sh
-pnpm tauri:build      # full installer
-pnpm build            # SvelteKit static bundle only
-```
-
-## Verification
+### Verify
 
 ```sh
 pnpm check
@@ -124,7 +141,7 @@ cd src-tauri && cargo fmt --all -- --check
 cd src-tauri && cargo clippy --all-targets -- -D warnings
 ```
 
-## Scripts
+### Scripts
 
 | Script               | Description                                                     |
 | -------------------- | --------------------------------------------------------------- |
@@ -140,7 +157,7 @@ cd src-tauri && cargo clippy --all-targets -- -D warnings
 
 ## Release
 
-Releases are cut by pushing a `v*` tag, which triggers `.github/workflows/release.yml` to build and publish a universal macOS bundle.
+Releases are cut by pushing a `v*` tag, which triggers `.github/workflows/release.yml` to build and publish a universal macOS bundle and bump the Homebrew tap.
 
 ```sh
 pnpm version:bump 0.3.0
@@ -151,6 +168,21 @@ git push origin main v0.3.0
 
 CI runs `pnpm version:check` to fail fast if `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json` drift apart.
 
+## Roadmap
+
+- [ ] Linux build (AppImage / `.deb`)
+- [ ] Windows build (`.msi`)
+- [ ] In-app schema doc viewer
+- [ ] Diff-aware merge when external edits are detected
+
+Open to suggestions — see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Contributing
+
+Issues and pull requests are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) first — it covers dev setup, commit conventions, and the PR flow.
+
+For security issues, **do not open a public issue**. See [`SECURITY.md`](SECURITY.md).
+
 ## License
 
-MIT
+[MIT](LICENSE) © Kevin Espiñeira
