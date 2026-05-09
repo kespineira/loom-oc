@@ -20,6 +20,10 @@ tauri-build = { version = "2", features = [] }
 [dev-dependencies]
 tempfile = "3"
 
+# `macos-private-api` is required by the macOS-only window config in
+# `tauri.macos.conf.json` (vibrancy / sidebar effect). The feature is a
+# no-op on Linux/Windows — its code is internally gated with
+# `#[cfg(target_os = "macos")]` — so it's safe to enable everywhere.
 [dependencies]
 tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-opener = "2"
