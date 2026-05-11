@@ -60,14 +60,14 @@ Releases also include a Debian package and an RPM if you prefer system packaging
 
 ```sh
 # Debian / Ubuntu
-sudo apt install ./loom-oc_<version>_amd64.deb
+sudo apt install ./Loom_<version>_amd64.deb
 
 # Fedora / RHEL
-sudo dnf install ./loom-oc-<version>-1.x86_64.rpm
+sudo dnf install ./Loom-<version>-1.x86_64.rpm
 
 # AppImage
-chmod +x loom-oc_<version>_amd64.AppImage
-./loom-oc_<version>_amd64.AppImage
+chmod +x Loom_<version>_amd64.AppImage
+./Loom_<version>_amd64.AppImage
 ```
 
 Linux builds depend on `webkit2gtk-4.1` and `gtk-3` at runtime. The `.deb` declares them; for the AppImage on minimal distros you may need to install them manually.
